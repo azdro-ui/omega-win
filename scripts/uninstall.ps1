@@ -10,6 +10,7 @@ $backup = Join-Path $root 'backup'
 #    (P2 priorities back, P5 frozen apps and P7 caps released by --thaw), the GPU layer and the Modo Console tasks.
 Unregister-ScheduledTask -TaskName 'Omega-Win Dock' -Confirm:$false -ErrorAction SilentlyContinue
 Get-Process omega-dock -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null; if (-not $_.WaitForExit(3000)) { $_ | Stop-Process -Force } }
+Get-Process omega-turbo -ErrorAction SilentlyContinue | Stop-Process -Force   # the Omega Turbo (started by the dock for games)
 foreach ($step in { & (Join-Path $root 'ram\uninstall-ram-engine.ps1') }, { & (Join-Path $root 'gpu\uninstall-gpu-layer.ps1') },
                    { & (Join-Path $root 'ram\install-console.ps1') -Uninstall }) {
   try { & $step } catch { Write-Warning $_ }   # one layer failing must not stop the rest of the revert
@@ -121,7 +122,26 @@ if (Test-Path '$stock') { Copy-Item -LiteralPath '$stock' -Destination 'C:\Progr
 Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
 
 if ($RemoveTools) {
-  foreach ($id in 'glzr-io.zebar', 'Nilesoft.Shell', 'RamenSoftware.Windhawk') { winget uninstall --id $id --exact --disable-interactivity }
+  # only the tools the Omega installed itself (recorded since 2026-12-08); an older install has no record: all it may have brought
+  $rec = Join-Path $backup 'tools-installed.txt'
+  $ids = if (Test-Path $rec) { @(Get-Content $rec | Where-Object { $_ -match '\.' } | Sort-Object -Unique) } else { @('glzr-io.zebar', 'Nilesoft.Shell', 'RamenSoftware.Windhawk') }
+  foreach ($id in $ids) { winget uninstall --id $id --exact --disable-interactivity }
+}
+
+# 4. The taskbar's pinned apps as they were before the Omega (saved by the installer on its first install). The dock reads
+#    and edits the same pin folder, and Windows keeps its own list in the Taskband key: both go back, then Explorer
+#    restarts below and reads them.
+$pinsBak = Join-Path $backup 'taskbar-pins'
+if (Test-Path $pinsBak) {
+  $pinDir = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
+  New-Item -ItemType Directory -Force $pinDir | Out-Null
+  Get-ChildItem -LiteralPath $pinDir -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  Copy-Item (Join-Path $pinsBak '*') $pinDir -Force -ErrorAction SilentlyContinue
+  $tb = Join-Path $backup 'taskband.reg'
+  if (Test-Path $tb) {
+    reg.exe delete 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband' /f 2>&1 | Out-Null
+    reg.exe import $tb 2>&1 | Out-Null
+  }
 }
 
 Stop-Process -Name explorer -Force  # Explorer restarts by itself, without the mods and with the original theme

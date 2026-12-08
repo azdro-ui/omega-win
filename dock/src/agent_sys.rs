@@ -1,5 +1,5 @@
 //! The agent's system side (was OmegaBattery.cs): battery levels of wireless peripherals (Windows' Bluetooth battery
-//! property + Compx 2.4G receivers over HID), ejectable drives, the Recycle Bin, monitor brightness over DDC/CI, the default
+//! property + Compx 2.4G receivers and Logitech receivers over HID), ejectable drives, the Recycle Bin, monitor brightness over DDC/CI, the default
 //! audio output and the habits that pick it per app, Windows notifications (+ the RAM/GPU engines' warnings).
 //! Compx protocol from rajchauhan28/redragon-mouse-linux (MIT): feature report 0x08 [cmd] padded to 17 bytes, last byte
 //! (0x55 - sum of bytes 0..15) & 0xFF; the reply comes on input report 0x09.
@@ -29,6 +29,7 @@ mod k {
         pub fn CreateFileW(n: *const u16, access: u32, share: u32, sa: *const c_void, disp: u32, flags: u32, tmpl: isize) -> isize;
         pub fn CloseHandle(h: isize) -> i32;
         pub fn ReadFile(h: isize, b: *mut u8, n: u32, read: *mut u32, ov: *mut Overlapped) -> i32;
+        pub fn WriteFile(h: isize, b: *const u8, n: u32, written: *mut u32, ov: *mut Overlapped) -> i32;
         pub fn CancelIoEx(h: isize, ov: *mut Overlapped) -> i32;
         pub fn GetOverlappedResult(h: isize, ov: *mut Overlapped, n: *mut u32, wait: i32) -> i32;
         pub fn CreateEventW(sa: *const c_void, manual: i32, init: i32, name: *const u16) -> isize;
@@ -177,7 +178,9 @@ pub fn batteries() -> Vec<Device> {
         // no connection info (old driver): assume connected, as before
         out.push(Device { id: format!("bt:{c}"), kind: kind(&name, cod, &ids.to_uppercase()).into(), name, level: Some(b), charging: false, online: conn.unwrap_or(true) });
     }
-    compx(&devs, &mut out);
+    let hid = hid_ifaces();
+    compx(&devs, &hid, &mut out);
+    logitech(&hid, &mut out);
     out
 }
 
@@ -227,14 +230,16 @@ fn compx_cmd(feat: &str, input: &str, cmd: u8) -> Option<[u8; 17]> {
     unsafe { k::CloseHandle(ev); k::CloseHandle(ih); k::CloseHandle(fh); }
     got
 }
-fn compx(devs: &[Dev], out: &mut Vec<Device>) {
+/// A vendor HID interface of a wireless receiver (Compx 25A7, Logitech 046D): its path and report layout.
+struct HidIf { path: String, page: u16, usage: u16, input: u16, output: u16, feature: u16 }
+/// the HID interfaces of the receivers we read (only those vendors' devices are opened, attributes only)
+fn hid_ifaces() -> Vec<HidIf> {
     use windows::Win32::Devices::HumanInterfaceDevice::*;
-    let mut feat: Vec<(String, String)> = vec![];
-    let mut input: HashMap<String, String> = HashMap::new();
+    let mut list = vec![];
     unsafe {
         let g = HidD_GetHidGuid();
         let set = k::SetupDiGetClassDevsW(&g, std::ptr::null(), 0, 0x12); // PRESENT | DEVICEINTERFACE
-        if set == -1 { return; }
+        if set == -1 { return list; }
         for i in 0.. {
             let mut x = k::Iface { cb: size_of::<k::Iface>() as u32, class: GUID::zeroed(), flags: 0, reserved: 0 };
             if k::SetupDiEnumDeviceInterfaces(set, std::ptr::null_mut(), &g, i, &mut x) == 0 { break; }
@@ -247,25 +252,33 @@ fn compx(devs: &[Dev], out: &mut Vec<Device>) {
             let units = std::slice::from_raw_parts((buf.as_ptr() as *const u16).add(2), (req as usize - 4) / 2);
             let path = utf16z(units);
             let lower = path.to_lowercase();
-            if !lower.contains("vid_25a7") { continue; }
-            let seg: Vec<&str> = path.split('#').collect();
-            if seg.len() < 3 { continue; }
-            let s1 = seg[1];
-            let base = s1.to_lowercase().find("&col").map_or(s1, |c| &s1[..c]);
-            let inst: Vec<&str> = seg[2].split('&').collect();
-            let key = format!("{base}|{}&{}", inst[0], inst.get(1).unwrap_or(&""));
+            if !(lower.contains("vid_25a7") || lower.contains("vid_046d")) { continue; }
             let Some(h) = open(&path, 0, 0) else { continue };
             let mut pp = PHIDP_PREPARSED_DATA::default();
             if HidD_GetPreparsedData(hid_handle(h), &mut pp).as_bool() {
                 let mut c = HIDP_CAPS::default();
                 let _ = HidP_GetCaps(pp, &mut c);
                 let _ = HidD_FreePreparsedData(pp);
-                if c.UsagePage == 0xFF02 && c.FeatureReportByteLength == 17 { feat.push((key.clone(), path.clone())); }
-                if c.UsagePage == 0xFF01 && c.InputReportByteLength == 17 { input.insert(key, path); }
+                list.push(HidIf { path, page: c.UsagePage, usage: c.Usage, input: c.InputReportByteLength, output: c.OutputReportByteLength, feature: c.FeatureReportByteLength });
             }
             k::CloseHandle(h);
         }
         k::SetupDiDestroyDeviceInfoList(set);
+    }
+    list
+}
+fn compx(devs: &[Dev], hid: &[HidIf], out: &mut Vec<Device>) {
+    let mut feat: Vec<(String, String)> = vec![];
+    let mut input: HashMap<String, String> = HashMap::new();
+    for i in hid.iter().filter(|i| i.path.to_lowercase().contains("vid_25a7")) {
+        let seg: Vec<&str> = i.path.split('#').collect();
+        if seg.len() < 3 { continue; }
+        let s1 = seg[1];
+        let base = s1.to_lowercase().find("&col").map_or(s1, |c| &s1[..c]);
+        let inst: Vec<&str> = seg[2].split('&').collect();
+        let key = format!("{base}|{}&{}", inst[0], inst.get(1).unwrap_or(&""));
+        if i.page == 0xFF02 && i.feature == 17 { feat.push((key.clone(), i.path.clone())); }
+        if i.page == 0xFF01 && i.input == 17 { input.insert(key, i.path.clone()); }
     }
     for (key, fpath) in feat {
         let Some(ipath) = input.get(&key) else { continue };
@@ -279,6 +292,119 @@ fn compx(devs: &[Dev], out: &mut Vec<Device>) {
             if let Some(p) = compx_cmd(&fpath, ipath, 0x04).filter(|p| p[6] <= 100) { level = Some(p[6]); charging = p[7] != 0; }
         }
         out.push(Device { id: format!("25a7:{pid}"), name, kind: "mouse".into(), level, charging, online });
+    }
+}
+
+// ---------- Logitech receivers (Unifying, Lightspeed, Bolt) and Logitech devices on a cable: HID++ 2.0 ----------
+// A Logitech mouse or keyboard behind its USB receiver tells its battery only over Logitech's own protocol, HID++, on the
+// receiver's vendor interface (usage page FF00, long report 0x11 of 20 bytes): Windows never sees it, so the dock didn't
+// either (2026-12-08: a friend's Logitech mouse showed nothing). Each feature is found by number through IRoot (feature 0):
+// 0x1004 unified battery (%), 0x1000 battery status (%), 0x1001 battery voltage (mV, turned into % with the usual Li-ion
+// curve); 0x0005 gives the name and the type. Device 0xFF is a device on its own cable/dongle, 1..6 the receiver's slots.
+// A device asleep or switched off doesn't answer: skipped. Protocol as documented by Logitech and implemented by Solaar.
+
+const LOGI_SW: u8 = 0x0B; // our software id: replies to our requests carry it back
+pub fn hidpp_req(dev: u8, feat: u8, func: u8, params: &[u8]) -> [u8; 20] {
+    let mut r = [0u8; 20];
+    (r[0], r[1], r[2], r[3]) = (0x11, dev, feat, (func << 4) | LOGI_SW);
+    for (i, b) in params.iter().take(16).enumerate() { r[4 + i] = *b; }
+    r
+}
+#[derive(Debug, PartialEq)]
+pub enum Reply { Ok([u8; 16]), Fail, Other }
+/// what a long report read back says about `req`: its answer, its error, or something else (a notification, another app's)
+pub fn hidpp_match(req: &[u8; 20], rep: &[u8]) -> Reply {
+    if rep.len() < 20 || rep[0] != 0x11 || rep[1] != req[1] { return Reply::Other; }
+    if rep[2] == 0xFF && rep[3] == req[2] && rep[4] == req[3] { return Reply::Fail; }
+    if rep[2] == req[2] && rep[3] == req[3] { return Reply::Ok(rep[4..20].try_into().unwrap_or([0; 16])); }
+    Reply::Other
+}
+/// battery voltage (mV) -> % along a Li-ion discharge curve (Solaar's table)
+pub fn volt_pct(mv: u16) -> u8 {
+    const CURVE: [(u16, u8); 13] = [(4186, 100), (4067, 90), (3989, 80), (3922, 70), (3859, 60), (3811, 50), (3778, 40), (3751, 30), (3717, 20), (3671, 10), (3646, 5), (3579, 2), (3500, 0)];
+    if mv >= CURVE[0].0 { return 100; }
+    for w in CURVE.windows(2) {
+        let ((hv, hp), (lv, lp)) = (w[0], w[1]);
+        if mv >= lv { return lp + ((mv - lv) as u32 * (hp - lp) as u32 / (hv - lv) as u32) as u8; }
+    }
+    0
+}
+/// one request on the receiver's long-report handle (opened overlapped), its reply within `ms`
+fn hidpp(h: isize, ev: isize, req: [u8; 20], ms: u64) -> Option<[u8; 16]> {
+    unsafe {
+        let mut n = 0u32;
+        let mut ov = k::Overlapped { event: ev, ..Default::default() };
+        if k::WriteFile(h, req.as_ptr(), 20, &mut n, &mut ov) == 0 {
+            if k::GetLastError() != 997 { return None; } // not ERROR_IO_PENDING
+            if k::WaitForSingleObject(ev, 200) != 0 { k::CancelIoEx(h, &mut ov); k::GetOverlappedResult(h, &mut ov, &mut n, 1); return None; }
+            if k::GetOverlappedResult(h, &mut ov, &mut n, 0) == 0 { return None; }
+        }
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            let mut b = [0u8; 20];
+            let mut ov = k::Overlapped { event: ev, ..Default::default() };
+            if k::ReadFile(h, b.as_mut_ptr(), 20, &mut n, &mut ov) == 0 {
+                if k::GetLastError() != 997 { return None; }
+                let left = end.saturating_duration_since(Instant::now()).as_millis() as u32;
+                if k::WaitForSingleObject(ev, left) != 0 { k::CancelIoEx(h, &mut ov); k::GetOverlappedResult(h, &mut ov, &mut n, 1); return None; }
+                k::GetOverlappedResult(h, &mut ov, &mut n, 0);
+            }
+            match hidpp_match(&req, &b) { Reply::Ok(p) => return Some(p), Reply::Fail => return None, Reply::Other => {} }
+        }
+        None
+    }
+}
+/// what is known about a device on a receiver slot: its name, type and which battery feature it has (asked once)
+#[derive(Clone)]
+struct Logi { name: String, kind: &'static str, batt: (u16, u8) }
+static LOGI: LazyLock<Mutex<HashMap<String, Logi>>> = LazyLock::new(Default::default);
+fn logi_probe(h: isize, ev: isize, dev: u8) -> Option<Logi> {
+    // a ping first (IRoot getProtocolVersion): an empty slot, a sleeping device or the receiver itself (HID++ 1.0, it
+    // answers on the short report we don't read) costs one short wait, not one per feature
+    hidpp(h, ev, hidpp_req(dev, 0, 1, &[0, 0, 0x5A]), 80)?;
+    let feature = |id: u16| hidpp(h, ev, hidpp_req(dev, 0, 0, &[(id >> 8) as u8, id as u8]), 150).map(|p| p[0]).filter(|&i| i != 0);
+    let batt = [0x1004u16, 0x1000, 0x1001].into_iter().find_map(|id| feature(id).map(|i| (id, i)))?;
+    let (mut name, mut ty) = (String::new(), 0xFFu8);
+    if let Some(f) = feature(0x0005) {
+        let len = hidpp(h, ev, hidpp_req(dev, f, 0, &[]), 200).map_or(0, |p| p[0] as usize).min(48);
+        let mut b = vec![];
+        while b.len() < len {
+            let Some(p) = hidpp(h, ev, hidpp_req(dev, f, 1, &[b.len() as u8]), 200) else { break };
+            b.extend(p.iter().take(len - b.len()));
+        }
+        name = String::from_utf8_lossy(&b).trim_matches(char::from(0)).trim().to_string();
+        ty = hidpp(h, ev, hidpp_req(dev, f, 2, &[]), 200).map_or(0xFF, |p| p[0]);
+    }
+    if name.is_empty() { name = "Logitech".into(); }
+    let kind = match ty { 0 => "keyboard", 3..=5 => "mouse", 8 => "headphones", 11 | 12 => "gamepad", _ => kind(&name, 0, "") };
+    Some(Logi { name, kind, batt })
+}
+/// (level %, charging) from the device's battery feature
+fn logi_level(h: isize, ev: isize, dev: u8, (id, f): (u16, u8)) -> Option<(u8, bool)> {
+    let p = hidpp(h, ev, hidpp_req(dev, f, if id == 0x1004 { 1 } else { 0 }, &[]), 300)?;
+    match id {
+        0x1004 => Some((p[0].min(100), matches!(p[2], 1..=3))),
+        0x1000 => (p[0] > 0).then(|| (p[0].min(100), matches!(p[2], 1..=4))),
+        _ => Some((volt_pct(u16::from_be_bytes([p[0], p[1]])), p[2] & 0x80 != 0)),
+    }
+}
+fn logitech(hid: &[HidIf], out: &mut Vec<Device>) {
+    for i in hid.iter().filter(|i| i.page == 0xFF00 && i.usage == 2 && i.output == 20 && i.path.to_lowercase().contains("vid_046d")) {
+        let Some(h) = open(&i.path, 0xC000_0000, 0x4000_0000) else { continue };
+        let ev = unsafe { k::CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        let lower = i.path.to_lowercase();
+        let pid = lower.find("pid_").and_then(|p| lower.get(p + 4..p + 8)).unwrap_or("0000").to_string();
+        // 0xFF: a device on its own cable or dongle; a receiver doesn't answer it as a device, then its slots are asked
+        for dev in [0xFFu8, 1, 2, 3, 4, 5, 6] {
+            let key = format!("{}|{dev}", i.path);
+            let known = lock(&LOGI).get(&key).cloned();
+            let Some(d) = known.or_else(|| logi_probe(h, ev, dev)) else { continue };
+            lock(&LOGI).insert(key, d.clone());
+            let lv = logi_level(h, ev, dev, d.batt);
+            out.push(Device { id: format!("logi:{pid}:{dev}"), name: d.name, kind: d.kind.into(), level: lv.map(|l| l.0), charging: lv.is_some_and(|l| l.1), online: lv.is_some() });
+            if dev == 0xFF { break; } // a device on its own: no slots behind it
+        }
+        unsafe { k::CloseHandle(ev); k::CloseHandle(h); }
     }
 }
 
@@ -631,6 +757,25 @@ mod tests {
         let f = frame(0x04);
         assert_eq!((f[0], f[1], f[16]), (0x08, 0x04, 0x49));
         assert_eq!(frame(0x03)[16], 0x4A);
+    }
+    #[test]
+    fn logitech_hidpp() {
+        let req = hidpp_req(1, 0, 0, &[0x10, 0x04]);
+        assert_eq!(&req[..6], &[0x11, 1, 0, 0x0B, 0x10, 0x04]);
+        let mut ok = [0u8; 20];
+        ok[..5].copy_from_slice(&[0x11, 1, 0, 0x0B, 7]);
+        assert_eq!(hidpp_match(&req, &ok), Reply::Ok([7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        let mut err = [0u8; 20];
+        err[..6].copy_from_slice(&[0x11, 1, 0xFF, 0, 0x0B, 5]);
+        assert_eq!(hidpp_match(&req, &err), Reply::Fail);
+        let mut other = ok;
+        other[1] = 2; // another slot
+        assert_eq!(hidpp_match(&req, &other), Reply::Other);
+        other = ok;
+        other[3] = 0x01; // another app's software id
+        assert_eq!(hidpp_match(&req, &other), Reply::Other);
+        assert_eq!((volt_pct(4200), volt_pct(3811), volt_pct(3400)), (100, 50, 0));
+        assert_eq!(volt_pct(3835), 55); // halfway between 3811 (50) and 3859 (60)
     }
     #[test]
     fn kinds_and_names() {

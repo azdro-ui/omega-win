@@ -28,6 +28,8 @@ pub const SCHEMA: &[(&str, T)] = &[
     // games and performance mode
     ("/games/folders", T::Folders), ("/games/exes", T::Names), ("/games/not_games", T::Names),
     ("/games/perf_mode", T::Bool(true)), ("/games/perf_animations", T::Bool(true)), ("/games/perf_transparency", T::Bool(true)),
+    // Omega Turbo (turbo/): frames made by the Omega between the game's own, the camera turned by the mouse
+    ("/turbo/enabled", T::Bool(true)), ("/turbo/upscale", T::Bool(false)), ("/turbo/off", T::Names), ("/turbo/allow", T::Names),
     // memory engine
     ("/ram/protected", T::Names), ("/ram/freeze_add", T::Names), ("/ram/freeze_remove", T::Names),
     ("/ram/p1_idle_min", T::Int(15, 5, 240)), ("/ram/p6_idle_min", T::Int(10, 3, 240)), ("/ram/p7_pct", T::Int(30, 10, 80)),

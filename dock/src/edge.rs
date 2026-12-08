@@ -8,13 +8,35 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// the bottom edge under the centred dock (±560 px from the centre), like the taskbar's auto-hide reveal (tray.js / agent)
-/// the cursor pushed against the very bottom row of the screen (2026-12-07: two rows revealed it on the way past)
-pub fn in_hot_zone(x: i32, y: i32, w: i32, h: i32) -> bool { y >= h - 1 && (x - w / 2).abs() <= HALF.load(Ordering::Relaxed) }
+/// the cursor pushed against the very bottom row of monitor `m` (2026-12-07: two rows revealed it on the way past)
+pub fn in_hot_zone(x: i32, y: i32, m: &RECT) -> bool {
+    y >= m.bottom - 1 && y < m.bottom && x >= m.left && x < m.right && (x - (m.left + m.right) / 2).abs() <= HALF.load(Ordering::Relaxed)
+}
+/// The monitors (handle, rect), refreshed on start and on display changes: the hook reads them on every mouse move.
+static MONS: Mutex<Vec<(isize, RECT)>> = Mutex::new(Vec::new());
+/// the monitor whose bottom edge was pushed last: the dock moves there (any monitor, 2026-12-08)
+static HOT_MON: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+pub fn hot_monitor() -> isize { HOT_MON.load(Ordering::Relaxed) }
+pub fn refresh_monitors() {
+    unsafe extern "system" fn each(h: HMONITOR, _: HDC, r: *mut RECT, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<(isize, RECT)>)).push((h.0 as isize, *r)); }
+        TRUE
+    }
+    let mut v: Vec<(isize, RECT)> = vec![];
+    unsafe { let _ = EnumDisplayMonitors(HDC::default(), None, Some(each), LPARAM(&mut v as *mut _ as isize)); }
+    *MONS.lock().unwrap_or_else(|e| e.into_inner()) = v;
+}
+/// the monitor whose bottom edge is under (x, y); a bottom edge with another monitor right below it is a crossing, not an edge
+fn hot_at(x: i32, y: i32, mons: &[(isize, RECT)]) -> Option<isize> {
+    let (h, r) = mons.iter().find(|(_, r)| in_hot_zone(x, y, r))?;
+    (!mons.iter().any(|(_, o)| o.top == r.bottom && x >= o.left && x < o.right)).then_some(*h)
+}
 /// half the hot zone's width in px (560 by default; the customization panel's "/dock/hot_zone")
 static HALF: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(560);
 pub fn set_half_width(px: i32) { HALF.store(px.clamp(100, 1600), Ordering::Relaxed); }
@@ -32,7 +54,9 @@ fn notify(hot: bool) {
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code >= 0 && w.0 as u32 == WM_MOUSEMOVE {
         let p = unsafe { &*(l.0 as *const MSLLHOOKSTRUCT) }.pt;
-        let hot = in_hot_zone(p.x, p.y, unsafe { GetSystemMetrics(SM_CXSCREEN) }, unsafe { GetSystemMetrics(SM_CYSCREEN) });
+        let at = MONS.lock().ok().and_then(|m| hot_at(p.x, p.y, &m));
+        if let Some(m) = at { HOT_MON.store(m, Ordering::Relaxed); }
+        let hot = at.is_some();
         if HOT.swap(hot, Ordering::Relaxed) != hot { notify(hot); }
     }
     unsafe { CallNextHookEx(None, code, w, l) }
@@ -41,6 +65,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 /// starts the hook thread (hook off until `set_enabled(true)`); Msg::Hot goes to `tx`, then `wake` posts to the dock
 pub fn start(tx: Sender<Msg>, wake: fn()) {
     *SINK.lock().unwrap() = Some((tx, wake));
+    refresh_monitors();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || unsafe {
         let mut m = MSG::default();
@@ -71,8 +96,18 @@ pub fn set_enabled(on: bool) {
 mod tests {
     #[test]
     fn hot_zone_is_the_bottom_edge_under_the_dock() {
-        use super::in_hot_zone;
-        assert!(in_hot_zone(960, 1079, 1920, 1080) && in_hot_zone(960 - 560, 1079, 1920, 1080));
-        assert!(!in_hot_zone(960, 1078, 1920, 1080) && !in_hot_zone(960 - 561, 1079, 1920, 1080) && !in_hot_zone(5, 1079, 1920, 1080));
+        use super::{hot_at, in_hot_zone};
+        use windows::Win32::Foundation::RECT;
+        let m = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        assert!(in_hot_zone(960, 1079, &m) && in_hot_zone(960 - 560, 1079, &m));
+        assert!(!in_hot_zone(960, 1078, &m) && !in_hot_zone(960 - 561, 1079, &m) && !in_hot_zone(5, 1079, &m));
+        // a second monitor to the right: its own bottom edge, centred on it
+        let two = [(1, m), (2, RECT { left: 1920, top: 0, right: 3840, bottom: 1080 })];
+        assert_eq!(hot_at(2880, 1079, &two), Some(2));
+        assert_eq!(hot_at(960, 1079, &two), Some(1));
+        // a monitor stacked below: the upper one's bottom row is a crossing
+        let stacked = [(1, m), (2, RECT { left: 0, top: 1080, right: 1920, bottom: 2160 })];
+        assert_eq!(hot_at(960, 1079, &stacked), None);
+        assert_eq!(hot_at(960, 2159, &stacked), Some(2));
     }
 }

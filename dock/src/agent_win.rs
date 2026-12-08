@@ -184,6 +184,39 @@ pub fn icon(parsing: &str) -> Option<Icon> {
     }
 }
 
+/// A window's own icon (WM_GETICON, else its class icon), premultiplied BGRA: for windows the shell has no icon for, like
+/// Edge/Chrome app windows (the Omega panel and installer, PWAs), which showed a letter tile, "M" for Microsoft Edge
+fn window_icon(h: HWND) -> Option<Icon> {
+    unsafe {
+        let mut got = 0usize;
+        let ask = |kind: u32, out: &mut usize| SendMessageTimeoutW(h, WM_GETICON, WPARAM(kind as usize), LPARAM(0), SMTO_ABORTIFHUNG, 100, Some(out)).0 != 0;
+        if !(ask(ICON_BIG, &mut got) && got != 0) && !(ask(ICON_SMALL2, &mut got) && got != 0) { got = GetClassLongPtrW(h, GCLP_HICON); }
+        if got == 0 { return None; }
+        let icon = HICON(got as *mut c_void);
+        let mut ii = ICONINFO::default();
+        GetIconInfo(icon, &mut ii).ok()?;
+        let mut bm = BITMAP::default();
+        let src = if ii.hbmColor.is_invalid() { ii.hbmMask } else { ii.hbmColor };
+        GetObjectW(HGDIOBJ(src.0), size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as _));
+        let _ = DeleteObject(HGDIOBJ(ii.hbmColor.0));
+        let _ = DeleteObject(HGDIOBJ(ii.hbmMask.0));
+        let n = bm.bmWidth.clamp(16, 64);
+        let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: n, biHeight: -n, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let dc = CreateCompatibleDC(None);
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let Ok(dib) = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, None, 0) else { let _ = DeleteDC(dc); return None };
+        let old = SelectObject(dc, HGDIOBJ(dib.0));
+        let drawn = DrawIconEx(dc, 0, 0, icon, n, n, 0, None, DI_NORMAL).is_ok();
+        let mut px = std::slice::from_raw_parts(bits as *const u8, (n * n * 4) as usize).to_vec();
+        SelectObject(dc, old);
+        let _ = DeleteObject(HGDIOBJ(dib.0));
+        let _ = DeleteDC(dc);
+        if !drawn { return None; }
+        if px.chunks_exact(4).all(|p| p[3] == 0) { for p in px.chunks_exact_mut(4) { p[3] = 255; } } // an old icon without alpha
+        Some(Icon { w: n as u32, h: n as u32, px })
+    }
+}
+
 // ---------- pins and open apps ----------
 
 #[derive(Clone, Debug)]
@@ -275,7 +308,9 @@ fn list_apps(pins: &[Pin], c: &mut Caches) -> (Vec<RunApp>, Option<String>) {
             Some(a) => a.wins.push(hv(h)),
             None => {
                 let shell = aumid.as_ref().map(|a| format!("shell:AppsFolder\\{a}"));
-                let name = shell.as_ref().and_then(|s| c.shell_name(s)).unwrap_or_else(|| c.app_name(&exe));
+                // a browser's app window (own AUMID the shell doesn't know): named by its page, not "Microsoft Edge"
+                let web_app = aumid.is_some() && ["msedge", "chrome", "brave", "vivaldi", "opera"].contains(&stem(&exe).as_str());
+                let name = shell.as_ref().and_then(|s| c.shell_name(s)).unwrap_or_else(|| if web_app { title.clone() } else { c.app_name(&exe) });
                 apps.push(RunApp { key, name, icon: shell.unwrap_or_else(|| exe.clone()), exe, aumid, wins: vec![hv(h)] });
             }
         }
@@ -304,6 +339,8 @@ fn apps_loop() {
     com_init(true);
     let mut c = Caches::default();
     let mut icons: HashMap<String, Option<Icon>> = HashMap::new();
+    // apps the shell has no icon for: their window's own, re-read every scan (an app window sets its favicon after it opens)
+    let mut win_icons: HashMap<String, Icon> = HashMap::new();
     let mut last: Option<Vec<App>> = None;
     let mut pins_at = Instant::now();
     loop {
@@ -337,9 +374,13 @@ fn apps_loop() {
             if let Some(i) = &i { say(Msg::Icon { key: key.clone(), w: i.w, h: i.h, px: i.px.clone() }); }
             icons.insert(key, i);
         }
+        for a in run.iter().filter(|a| matches!(icons.get(&a.key), Some(None))) {
+            let Some(i) = a.wins.first().and_then(|&h| window_icon(hw(h))) else { continue };
+            if win_icons.get(&a.key) != Some(&i) { say(Msg::Icon { key: a.key.clone(), w: i.w, h: i.h, px: i.px.clone() }); win_icons.insert(a.key.clone(), i); }
+        }
         if RESEND_APPS.swap(false, Relaxed) {
             last = None;
-            for (k, i) in &icons { if let Some(i) = i { say(Msg::Icon { key: k.clone(), w: i.w, h: i.h, px: i.px.clone() }); } }
+            for (k, i) in icons.iter().filter_map(|(k, i)| Some((k, i.as_ref()?))).chain(win_icons.iter()) { say(Msg::Icon { key: k.clone(), w: i.w, h: i.h, px: i.px.clone() }); }
         }
         let apps = merge(&pins, &run, act.as_deref());
         if last.as_ref() != Some(&apps) { say(Msg::Apps(apps.clone())); last = Some(apps); }
@@ -359,10 +400,17 @@ pub fn refresh() {
     CHROME_WAKE.set();
 }
 
+/// opens on the dock's monitor (SEE_MASK_HMONITOR, what the taskbar does): with no monitor given, games and apps started
+/// from the dock opened wherever Windows guessed, often the second screen (2026-12-08)
 pub fn shell_open(file: &str, params: Option<&str>, verb: Option<&str>) {
     let (f, p, v) = (hs(file), params.map(hs), verb.map(hs));
     let pc = |s: &Option<HSTRING>| s.as_ref().map_or(PCWSTR::null(), |s| PCWSTR(s.as_ptr()));
-    unsafe { ShellExecuteW(HWND::default(), pc(&v), &f, pc(&p), PCWSTR::null(), SW_SHOWNORMAL); }
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_HMONITOR | SEE_MASK_FLAG_NO_UI, lpVerb: pc(&v), lpFile: PCWSTR(f.as_ptr()),
+        lpParameters: pc(&p), nShow: SW_SHOWNORMAL.0, ..Default::default()
+    };
+    i.Anonymous.hMonitor = HANDLE(dock_monitor().0 .0);
+    unsafe { let _ = ShellExecuteExW(&mut i); }
 }
 
 /// bring a window to the front (restored if minimized)
@@ -561,6 +609,30 @@ fn activate_item(n: usize) {
 
 // ---------- chrome: maximized / full screen ----------
 
+/// the monitor the dock is on (HMONITOR; 0 = primary): it moves to the monitor whose bottom edge is pushed (edge.rs)
+pub static DOCK_MON: AtomicIsize = AtomicIsize::new(0);
+/// that monitor's handle and rectangle (the primary one if it is gone)
+fn dock_monitor() -> (HMONITOR, RECT) {
+    unsafe {
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let m = HMONITOR(DOCK_MON.load(Relaxed) as *mut c_void);
+        if !m.is_invalid() && GetMonitorInfoW(m, &mut mi).as_bool() { return (m, mi.rcMonitor); }
+        let p = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let _ = GetMonitorInfoW(p, &mut mi);
+        (p, mi.rcMonitor)
+    }
+}
+fn monitor_rect(m: HMONITOR) -> Option<RECT> {
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(m, &mut mi) }.as_bool().then_some(mi.rcMonitor)
+}
+/// Omega's own pages (customization panel, RAM panel, installer: Edge app windows titled by the page) are in front: the
+/// dock stays up over them, so the changes made there can be seen on it (2026-12-08)
+fn omega_page_in_front() -> bool {
+    let t = title_of(unsafe { GetForegroundWindow() });
+    ["Omega · ", "Omega RAM", "Instalar o Omega", "Desinstalar o Omega"].iter().any(|p| t.starts_with(p))
+}
+
 /// QUNS_RUNNING_D3D_FULL_SCREEN (3), QUNS_PRESENTATION_MODE (4), or QUNS_BUSY (2) that isn't just a maximized window
 /// (with the taskbar hidden, the shell calls any maximized window "busy"); plus borderless full screen.
 pub fn fullscreen() -> bool {
@@ -568,23 +640,22 @@ pub fn fullscreen() -> bool {
     shell || borderless()
 }
 /// Borderless "windowed full screen" (Rocket League, most modern games): a foreground window without a title bar covering
-/// the whole primary monitor
+/// the whole of its monitor, any monitor (a game on the second screen used to go unseen: hooks on, dock up)
 fn borderless() -> bool {
     unsafe {
         let h = GetForegroundWindow();
         if h.is_invalid() || SHELL_CLASSES.contains(&class_of(h).as_str()) { return false; }
         if GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 || IsZoomed(h).as_bool() { return false; } // maximized frameless apps aren't games
-        if MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) { return false; }
-        let mut r = RECT::default();
-        GetWindowRect(h, &mut r).is_ok() && r.left <= 0 && r.top <= 0 && r.right >= GetSystemMetrics(SM_CXSCREEN) && r.bottom >= GetSystemMetrics(SM_CYSCREEN)
+        let (Some(m), mut r) = (monitor_rect(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)), RECT::default()) else { return false };
+        GetWindowRect(h, &mut r).is_ok() && r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
     }
 }
-/// "A maximized app is in front": the first LARGE window in z-order on the primary monitor is maximized (or full-screen
+/// "A maximized app is in front": the first LARGE window in z-order on the dock's monitor is maximized (or full-screen
 /// sized: Opera GX at 0,0-1920,1080 isn't "maximized" to Windows). Small windows on top (side panels, popups) are skipped.
 fn maximized_foreground() -> bool {
     unsafe {
-        let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-        let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let (primary, m) = dock_monitor();
+        let (sw, sh) = (m.right - m.left, m.bottom - m.top);
         let screen = sw as i64 * sh as i64;
         let mut result = false;
         enum_windows(|h| {
@@ -594,7 +665,7 @@ fn maximized_foreground() -> bool {
             if GetWindowRect(h, &mut r).is_err() { return true; }
             let (w, ht) = ((r.right - r.left) as i64, (r.bottom - r.top) as i64);
             if w * ht * 2 < screen { return true; } // smaller than half the screen: a panel/popup
-            result = IsZoomed(h).as_bool() || (r.bottom >= sh - 4 && w * 10 >= sw as i64 * 9);
+            result = IsZoomed(h).as_bool() || (r.bottom >= m.bottom - 4 && w * 10 >= sw as i64 * 9);
             false // decided by the first large window
         });
         result
@@ -604,7 +675,7 @@ fn chrome_loop() {
     let mut last: Option<(bool, bool)> = None;
     loop {
         if RESEND_CHROME.swap(false, Relaxed) { last = None; }
-        let (maxed, fs) = (maximized_foreground(), fullscreen());
+        let (maxed, fs) = (maximized_foreground() && !omega_page_in_front(), fullscreen());
         FULLSCREEN.store(fs, Relaxed);
         if last.map(|l| l.0) != Some(maxed) { say(Msg::Chrome { maxed }); }
         if last.map(|l| l.1) != Some(fs) { say(Msg::Fullscreen(fs)); }
@@ -632,8 +703,31 @@ fn game_in_front() -> bool {
 pub struct PerfState { pub on: bool, pub game: bool, pub announced: bool, off_since: Option<Instant>, off_at: Option<Instant> }
 /// the "Modo Omega" pill: a real game (not a full-screen video), and not again for an Alt+Tab back within 2 min
 pub fn omega_due(real_game: bool, off_at: Option<Instant>) -> bool { real_game && off_at.is_none_or(|t| t.elapsed() > Duration::from_secs(120)) }
+/// The Omega Turbo (turbo/, omega-turbo.exe next to the dock) for the game in front: started once per game window, it
+/// runs until that window closes, hides itself when it can't help, and decides by itself (panel switches, anti-cheat
+/// list) whether to run at all. Its last session's lines go to ~/.omega/turbo/last.txt.
+static TURBO: Mutex<Option<(isize, std::process::Child)>> = Mutex::new(None);
+fn turbo_for_front() {
+    let h = unsafe { GetForegroundWindow() };
+    // only a real game (not a full-screen video), and only when the panel has the Turbo on
+    if h.0.is_null() || !crate::settings::flag("/turbo/enabled", true) || !is_game_path(&image_path(pid_of(h))) { return; }
+    let mut t = TURBO.lock().unwrap_or_else(|e| e.into_inner());
+    // one per game window: running, or already tried for this window (it said no, or the game closed it)
+    if t.as_ref().is_some_and(|(w, _)| *w == h.0 as isize) { return; }
+    let Some(exe) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("omega-turbo.exe"))).filter(|e| e.exists()) else { return };
+    let dir = home().join(".omega").join("turbo");
+    let _ = std::fs::create_dir_all(&dir);
+    let Ok(log) = std::fs::File::create(dir.join("last.txt")) else { return };
+    use std::os::windows::process::CommandExt;
+    let child = std::process::Command::new(exe).args(["--hwnd", &(h.0 as isize).to_string(), "--auto"])
+        .stdout(log.try_clone().map(std::process::Stdio::from).unwrap_or(std::process::Stdio::null())).stderr(std::process::Stdio::from(log))
+        .creation_flags(0x0800_0000).spawn(); // no console window
+    if let Ok(c) = child { *t = Some((h.0 as isize, c)); }
+}
+
 pub fn perf_tick(p: &mut PerfState) {
     if game_in_front() {
+        turbo_for_front();
         p.off_since = None;
         if !p.on {
             p.on = true;
@@ -744,6 +838,10 @@ const WM_PREVIEW: u32 = WM_APP + 1;
 /// else (destroy, hide, rename, move, cloak, minimize) only matters for a window the dock already lists
 unsafe extern "system" fn win_event(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if ev >= 0x8000 && (obj != 0 || child != 0 || h.is_invalid()) { return; } // the window itself, not its parts
+    // Start (the dock's own button or the Win key) brings the auto-hidden taskbar up above every topmost window: the dock
+    // goes back above it. The C# agent did this ("raise"); the Rust port had lost it and the dock looked frozen under the
+    // taskbar until the cursor left the bottom edge (2026-12-08)
+    if ev == 0x3 && matches!(class_of(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow") { crate::post(crate::dock::WM_RAISE); }
     let may_add = matches!(ev, 0x8002 | 0x8018 | 0x0003 | 0x0017 | 0x000B);
     if may_add {
         if ev >= 0x8000 && unsafe { GetAncestor(h, GA_ROOT) } != h { return; }
@@ -842,11 +940,16 @@ fn GetDpiForSystemSafe() -> f32 { unsafe { windows::Win32::UI::HiDpi::GetDpiForS
 // ---- live window previews: DWM thumbnails (the taskbar's own technique) in a small window above the icon
 //   "preview <key> <x> <y>" (physical px: icon centre, top of the pill) / "preview -" to hide
 #[derive(Default)]
-struct Preview { key: Option<String>, thumbs: Vec<isize>, hits: Vec<(RECT, i64)>, titles: Vec<String>, hide_at: Option<Instant>, scale: f32, tracking: bool }
+struct Preview { key: Option<String>, thumbs: Vec<isize>, hits: Vec<(RECT, i64)>, titles: Vec<String>, hide_at: Option<Instant>, scale: f32, tracking: bool, close_hot: Option<usize> }
 static PV: LazyLock<Mutex<Preview>> = LazyLock::new(Default::default);
 enum PvReq { Show { key: String, wins: Vec<i64>, names: Vec<String>, x: i32, y: i32 }, Hide }
 static PV_REQ: Mutex<Option<PvReq>> = Mutex::new(None);
 
+/// previews on screen: the dock stays up while they are looked at
+pub fn preview_visible() -> bool {
+    let p = PREVIEW.load(Relaxed);
+    p != 0 && unsafe { IsWindowVisible(HWND(p as *mut c_void)) }.as_bool()
+}
 pub fn preview_cmd(arg: &str) {
     let req = if arg == "-" {
         PvReq::Hide
@@ -869,6 +972,7 @@ fn hide_now(h: HWND, p: &mut Preview) {
     p.hits.clear();
     p.key = None;
     p.hide_at = None;
+    p.close_hot = None;
     unsafe { let _ = ShowWindow(h, SW_HIDE); }
 }
 fn show_for(h: HWND, p: &mut Preview, key: String, wins: Vec<i64>, names: Vec<String>, cx: i32, top: i32) {
@@ -929,12 +1033,21 @@ unsafe extern "system" fn preview_wnd(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let over = GetCursorPos(&mut c).is_ok() && GetWindowRect(h, &mut r).is_ok() && inside(&r, c.x, c.y);
                 if IsWindowVisible(h).as_bool() && p.hide_at.is_some_and(|t| Instant::now() > t) && !over { hide_now(h, &mut p); }
             }
-            WM_MOUSEMOVE if !p.tracking => {
-                p.tracking = true;
-                let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
-                let _ = TrackMouseEvent(&mut t);
+            WM_MOUSEMOVE => {
+                if !p.tracking {
+                    p.tracking = true;
+                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+                    let _ = TrackMouseEvent(&mut t);
+                }
+                let s = p.scale.max(1.0);
+                let hot = p.hits.iter().position(|(r, _)| inside(&close_box(r, s), x, y));
+                if hot != p.close_hot { p.close_hot = hot; let _ = InvalidateRect(h, None, true); }
             }
-            0x02A3 => { p.tracking = false; p.hide_at = Some(Instant::now() + Duration::from_millis(250)); }
+            0x02A3 => {
+                p.tracking = false;
+                p.hide_at = Some(Instant::now() + Duration::from_millis(250));
+                if p.close_hot.take().is_some() { let _ = InvalidateRect(h, None, true); }
+            }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             WM_LBUTTONUP => {
                 // the X on a preview closes that window (WM_CLOSE: the app may still ask to save); elsewhere brings it front
@@ -956,9 +1069,24 @@ unsafe extern "system" fn preview_wnd(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 SetBkMode(dc, TRANSPARENT);
                 SetTextColor(dc, COLORREF(0x00F0EBEB));
                 for (i, (r, _)) in p.hits.iter().enumerate() {
-                    let mut cb = close_box(r, s);
-                    let mut x: Vec<u16> = "✕".encode_utf16().collect();
-                    DrawTextW(dc, &mut x, &mut cb, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+                    // the close button: an X drawn with lines (the "✕" glyph isn't in Segoe UI, it came out as nothing),
+                    // on Windows' red under the cursor
+                    let cb = close_box(r, s);
+                    let hot = p.close_hot == Some(i);
+                    let rg = CreateRoundRectRgn(cb.left, cb.top, cb.right + 1, cb.bottom + 1, (6.0 * s) as i32, (6.0 * s) as i32);
+                    let br = CreateSolidBrush(if hot { COLORREF(0x001C2BC4) } else { COLORREF(0x00302D2D) }); // #C42B1C / #2D2D30
+                    let _ = FillRgn(dc, rg, br);
+                    let _ = DeleteObject(HGDIOBJ(br.0));
+                    let _ = DeleteObject(HGDIOBJ(rg.0));
+                    let pen = CreatePen(PS_SOLID, (1.4 * s).round().max(1.0) as i32, if hot { COLORREF(0x00FFFFFF) } else { COLORREF(0x00D8D4D4) });
+                    let old_pen = SelectObject(dc, HGDIOBJ(pen.0));
+                    let (cx, cy, k) = ((cb.left + cb.right) / 2, (cb.top + cb.bottom) / 2, (4.0 * s) as i32);
+                    let _ = MoveToEx(dc, cx - k, cy - k, None);
+                    let _ = LineTo(dc, cx + k + 1, cy + k + 1);
+                    let _ = MoveToEx(dc, cx + k, cy - k, None);
+                    let _ = LineTo(dc, cx - k - 1, cy + k + 1);
+                    SelectObject(dc, old_pen);
+                    let _ = DeleteObject(HGDIOBJ(pen.0));
                     let mut tr = RECT { left: r.left + (2.0 * s) as i32, top: r.top, right: r.right - (26.0 * s) as i32, bottom: r.top + (18.0 * s) as i32 };
                     let mut t: Vec<u16> = p.titles.get(i).map(|t| t.encode_utf16().collect()).unwrap_or_default();
                     DrawTextW(dc, &mut t, &mut tr, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);

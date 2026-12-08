@@ -34,16 +34,18 @@ jobs:
             dock
             ram/core
             gpu/core
+            turbo
             setup
 
-      # the installer embeds these three binaries (include_bytes! from <part>/bin)
+      # the installer embeds these four binaries (include_bytes! from <part>/bin)
       - name: Dock, memory engine, GPU layer
         shell: pwsh
         run: |
           $parts = @(
             @{ dir = 'dock';     exe = 'omega-dock.exe'; bin = 'dock/bin' },
             @{ dir = 'ram/core'; exe = 'omega-ram.exe';  bin = 'ram/core/bin' },
-            @{ dir = 'gpu/core'; exe = 'omega-gpu.exe';  bin = 'gpu/core/bin' }
+            @{ dir = 'gpu/core'; exe = 'omega-gpu.exe';  bin = 'gpu/core/bin' },
+            @{ dir = 'turbo';    exe = 'omega-turbo.exe'; bin = 'turbo/bin' }
           )
           foreach ($p in $parts) {
             Push-Location $p.dir

@@ -1,0 +1,98 @@
+//! The mouse, read the way games read it (Raw Input, read-only: nothing is injected or blocked), kept as a short history
+//! of positions in counts so any moment can be looked up. `--sim` replaces it with a known movement that the test target
+//! uses too, so the camera delay can be measured exactly without touching the real mouse.
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, OnceLock};
+use windows::{core::*, Win32::{Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::{Input::*, WindowsAndMessaging::*}}};
+
+/// the simulated mouse: horizontal position in counts at time t (100 ns, QPC), the same in every process
+pub fn sim_x(t: i64) -> f64 {
+    let s = t as f64 / 1e7;
+    3000.0 * (std::f64::consts::TAU * s / 2.3).sin() + 1200.0 * (std::f64::consts::TAU * s / 0.9 + 1.0).sin()
+}
+/// counts per second
+pub fn sim_rate(t: i64) -> f64 { (sim_x(t + 5_000) - sim_x(t - 5_000)) / 1e-3 }
+/// the test target's camera, known only to the target and the report (never to the Turbo itself): radians of turn per
+/// count, and a 90° horizontal field of view
+pub const SIM_RAD: f64 = 0.00052;
+pub const SIM_FOV: f64 = std::f64::consts::FRAC_PI_2;
+
+#[derive(Default)]
+pub struct History { v: VecDeque<(i64, f64, f64)>, x: f64, y: f64 }
+impl History {
+    fn push(&mut self, t: i64, dx: f64, dy: f64) {
+        self.x += dx; self.y += dy;
+        self.v.push_back((t, self.x, self.y));
+        while self.v.front().is_some_and(|f| t - f.0 > 300_000_000) { self.v.pop_front(); }   // 30 s: the fit looks back 20 s
+    }
+    /// position at t: between two reports the mouse is taken to move evenly; after the last one it stays put
+    fn at(&self, t: i64) -> (f64, f64) {
+        let i = self.v.partition_point(|p| p.0 <= t);
+        if i == 0 { return self.v.front().map_or((0.0, 0.0), |p| (p.1, p.2)); }
+        let a = self.v[i - 1];
+        match self.v.get(i) {
+            Some(b) if b.0 > a.0 => { let f = (t - a.0) as f64 / (b.0 - a.0) as f64; (a.1 + (b.1 - a.1) * f, a.2 + (b.2 - a.2) * f) }
+            _ => (a.1, a.2),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub enum Mouse { Sim, Raw(Arc<Mutex<History>>) }
+impl Mouse {
+    pub fn at(&self, t: i64) -> (f64, f64) {
+        match self { Mouse::Sim => (sim_x(t), 0.0), Mouse::Raw(h) => h.lock().unwrap().at(t) }
+    }
+    /// counts per second over the last 8 ms, for predicting where the mouse will be when the frame reaches the screen
+    pub fn rate(&self, t: i64) -> (f64, f64) {
+        let (a, b) = (self.at(t - 80_000), self.at(t));
+        ((b.0 - a.0) / 8e-3, (b.1 - a.1) / 8e-3)
+    }
+}
+
+static RAW: OnceLock<Arc<Mutex<History>>> = OnceLock::new();
+
+unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if m == WM_INPUT {
+        let t = crate::now100();
+        let mut ri = RAWINPUT::default();
+        let mut size = size_of::<RAWINPUT>() as u32;
+        let n = unsafe { GetRawInputData(HRAWINPUT(l.0 as _), RID_INPUT, Some(&mut ri as *mut _ as *mut _), &mut size, size_of::<RAWINPUTHEADER>() as u32) };
+        if n != u32::MAX && ri.header.dwType == RIM_TYPEMOUSE.0 {
+            let mo = unsafe { ri.data.mouse };
+            if mo.usFlags.0 & 1 == 0 {   // relative movement (not a tablet or remote desktop's absolute position)
+                if let Some(hist) = RAW.get() { hist.lock().unwrap().push(t, mo.lLastX as f64, mo.lLastY as f64); }
+            }
+        }
+    }
+    unsafe { DefWindowProcW(h, m, w, l) }
+}
+
+/// starts reading the real mouse on its own thread, in the background even while the game has the focus
+pub fn raw() -> Mouse {
+    let hist = RAW.get_or_init(|| Arc::new(Mutex::new(History::default()))).clone();
+    std::thread::spawn(|| unsafe {
+        let Ok(inst) = GetModuleHandleW(None) else { return };
+        let class = w!("OmegaTurboInput");
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc_), hInstance: inst.into(), lpszClassName: class, ..Default::default() });
+        let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, inst, None) else { return };
+        let dev = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: RIDEV_INPUTSINK, hwndTarget: h };
+        if let Err(e) = RegisterRawInputDevices(&[dev], size_of::<RAWINPUTDEVICE>() as u32) { eprintln!("mouse: {e}"); return; }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() { DispatchMessageW(&msg); }
+    });
+    Mouse::Raw(hist)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn history_interpolates_and_holds() {
+        let mut h = History::default();
+        h.push(100, 10.0, 0.0); h.push(200, 10.0, -4.0);
+        assert_eq!(h.at(150), (15.0, -2.0));
+        assert_eq!(h.at(500), (20.0, -4.0));
+        assert_eq!(h.at(50), (10.0, 0.0));
+    }
+}

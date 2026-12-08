@@ -10,6 +10,10 @@ function Install-Tool($id, $exe) {
   Write-Host "${id}: baixando e instalando…"
   winget install --id $id --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Host
   if (-not (Test-Path $exe)) { throw "$id não foi instalado (winget terminou com $LASTEXITCODE)" }
+  # installed by the Omega (it wasn't there before): the uninstaller removes only these
+  $rec = Join-Path $root 'backup\tools-installed.txt'
+  New-Item -ItemType Directory -Force (Split-Path $rec) | Out-Null
+  Add-Content -LiteralPath $rec -Value $id
 }
 Install-Tool 'RamenSoftware.Windhawk' "$env:ProgramFiles\Windhawk\windhawk.exe"
 Install-Tool 'Nilesoft.Shell' "$env:ProgramFiles\Nilesoft Shell\shell.exe"

@@ -58,7 +58,7 @@ aparece em **Configurações → Aplicativos → Aplicativos instalados**.
 ## Ajustar
 
 Botão direito no Iniciar do dock → **Personalizar o Omega…** abre o painel (`http://127.0.0.1:47820/settings`), com as
-seções Dock, Baterias, Memória, Modo Console, Jogos e desempenho, Áudio, Notificações e Sobre e restaurar.
+perfis de um clique ("Jogo muito", "Um pouco de tudo", "Não jogo") e as seções Dock, Baterias, Memória, Modo Console, Jogos e desempenho, Áudio, Notificações e Sobre e restaurar. Os ajustes técnicos ficam em "Mostrar opções avançadas".
 Tudo salva sozinho e vale na hora. O painel ao vivo do motor de memória fica em `http://127.0.0.1:47820/`.
 
 ## Atualizações automáticas

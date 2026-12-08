@@ -11,7 +11,9 @@ Get-Process omega-dock -ErrorAction SilentlyContinue | Where-Object { $_.MainWin
 Get-Process omega-dock -ErrorAction SilentlyContinue | Stop-Process -Force   # what is left (a Claude hook in flight: harmless)
 Disable-ScheduledTask -TaskName 'Omega-Win Zebar' -ErrorAction SilentlyContinue | Out-Null
 Get-Process zebar -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process omega-turbo -ErrorAction SilentlyContinue | Stop-Process -Force   # the Turbo, started by the dock for a game
 Copy-Item (Join-Path $PSScriptRoot 'omega-dock.exe') $exe -Force
+Copy-Item (Join-Path $PSScriptRoot 'omega-turbo.exe') $bin -Force
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $trigger.Delay = 'PT5S'
 # keep-alive: every 2 min it runs again; IgnoreNew + the dock's own single-instance mutex make that a no-op

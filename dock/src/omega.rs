@@ -1,178 +1,155 @@
-//! The "Modo Omega" pill (top right, when a game comes to the front), as pixel art like the Claude mascot (the user,
-//! 2026-12-07: "com o símbolo do omega, bem divertido"). Omeguinha, a little Ω with eyes (its two feet are the Ω's feet),
-//! drops in and lands with a squash, a gamer headset drops onto its head, MODO OMEGA pops up letter by letter; the letters
-//! fall away, a RAM stick slides in and Omeguinha hops onto it and stomps it twice: the chips squeeze together (the
-//! console mode compressing background apps), "+" bits of freed memory fly out, a check; a wink, and the pill closes.
+//! "Modo Omega": when a game comes to the front, Omeguinha (the logo's pixel Ω with eyes) shows up small in the top-right
+//! corner, no text and no background (the user, 2026-12-08), acting out what the Omega does for the game:
+//! 1. it drops in and lands with a squash;
+//! 2. frame generation: it dashes across leaving one see-through copy of itself halfway (2x: a frame made between two
+//!    real ones), then dashes back leaving three (4x);
+//! 3. memory compression: a RAM stick slides in, it hops on and stomps it twice; the stick shrinks and bits of freed
+//!    memory fly out; a green check;
+//! 4. a wink, and it jumps out of the top.
 use crate::pixel::*;
 
-pub const W: i32 = 86;
-pub const H: i32 = 22;
-pub const SECONDS: f32 = 5.4;
-const BG: C = 0xF2141418;
-const EDGE: C = 0xFF2C2C34;
+pub const W: i32 = 40;
+pub const H: i32 = 20;
+pub const SECONDS: f32 = 4.6;
+const FLOOR: i32 = H - 1;
+const LEFT: i32 = 6;
+const RIGHT: i32 = W - 6;
 
-/// Omeguinha, normal / squashed (landing) / stretched (take-off); 'e' = eye
-/// Omeguinha: the logo's pixel Ω (brand/logo) with eyes on its crown; squashed on landing, stretched on take-off
+/// Omeguinha: normal / squashed (landing) / stretched (take-off); 'e' = eye
 const OMEGA: [&str; 8] = ["..####..", ".#e##e#.", "##....##", "##....##", "##....##", ".##..##.", "..#..#..", "###..###"];
 const SQUASH: [&str; 7] = ["..######..", ".##e##e##.", "###....###", "###....###", ".###..###.", "..##..##..", "####..####"];
 const STRETCH: [&str; 9] = ["..###..", ".#e#e#.", "##...##", "##...##", "##...##", "##...##", ".##.##.", "..#.#..", "##...##"];
+const CHECK: [&str; 4] = ["....#", "...#.", "#.#..", ".#..."];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Shape { Normal, Squash, Stretch }
+fn rows(s: Shape) -> &'static [&'static str] { match s { Shape::Normal => &OMEGA, Shape::Squash => &SQUASH, Shape::Stretch => &STRETCH } }
 
 /// Omeguinha with its feet at (cx, ground); `look` shifts the eyes, `blink` closes them, `wink` closes one
-fn omega(cv: &mut Canvas, cx: i32, ground: i32, shape: Shape, look: i32, blink: bool, wink: bool, headset: Option<i32>) {
-    let rows: &[&str] = match shape { Shape::Normal => &OMEGA, Shape::Squash => &SQUASH, Shape::Stretch => &STRETCH };
-    let w = rows[0].len() as i32;
-    let (x, y) = (cx - w / 2, ground - rows.len() as i32);
-    cv.sprite(x, y, rows, |ch| if ch == 'e' { BLUE } else { BLUE });
-    // eyes, drawn over the body
+fn omega(cv: &mut Canvas, cx: i32, ground: i32, shape: Shape, look: i32, blink: bool, wink: bool) {
+    let r = rows(shape);
+    let w = r[0].len() as i32;
+    let (x, y) = (cx - w / 2, ground - r.len() as i32 + 1);
+    cv.sprite(x, y, r, |_| BLUE);
     let mut eyes = vec![];
-    for (j, r) in rows.iter().enumerate() { for (i, ch) in r.chars().enumerate() { if ch == 'e' { eyes.push((x + i as i32, y + j as i32)); } } }
+    for (j, row) in r.iter().enumerate() { for (i, ch) in row.chars().enumerate() { if ch == 'e' { eyes.push((x + i as i32, y + j as i32)); } } }
     for (n, (ex, ey)) in eyes.iter().enumerate() {
-        let shut = blink || (wink && n == 1);
-        if shut { cv.rect(ex - 1 + look.max(0), *ey + 1, 2, 1, INK); } else { cv.rect(ex + look, ey - 1, 1, 2, WHITE); cv.set(ex + look, *ey, INK); }
-    }
-    // the gamer headset, dropped from `dy` above its place
-    if let Some(dy) = headset {
-        let top = y - 1 + dy;
-        cv.rect(x + 1, top, w - 2, 1, SLATE);
-        cv.rect(x, top + 1, 1, 1, SLATE);
-        cv.rect(x + w - 1, top + 1, 1, 1, SLATE);
-        cv.rect(x - 1, top + 2, 2, 3, INK);
-        cv.rect(x + w - 1, top + 2, 2, 3, INK);
-        cv.set(x - 1, top + 3, GREEN);
-        cv.set(x + w, top + 3, GREEN); // the lights
+        if blink || (wink && n == 1) { cv.rect(ex - 1 + look.max(0), *ey + 1, 2, 1, INK); } else { cv.rect(ex + look, ey - 1, 1, 2, WHITE); cv.set(ex + look, *ey, INK); }
     }
 }
-
+/// a see-through copy of Omeguinha: a generated frame
+fn ghost(cv: &mut Canvas, cx: i32, ground: i32, alpha: f32) {
+    let a = (alpha.clamp(0.0, 1.0) * 200.0) as u32;
+    if a < 8 { return; }
+    cv.sprite(cx - 4, ground - 7, &OMEGA, |ch| if ch == 'e' { (a << 24) | 0xF5F5F7 } else { (a << 24) | 0x5AA9FF });
+}
 /// the RAM stick: green board, black chips (closer together as it gets compressed), gold contacts
 fn ram(cv: &mut Canvas, x: i32, y: i32, len: i32) {
     cv.rect(x, y, len, 3, 0xFF2E8B57);
     cv.rect(x, y + 3, len, 1, 0xFF1F6B42);
     for i in 0..len { if i % 2 == 0 { cv.set(x + i, y + 3, 0xFFD4AF37); } }
-    let chips = 5;
-    for i in 0..chips {
-        let cx = x + 1 + ((len - 4) as f32 * i as f32 / (chips - 1) as f32).round() as i32;
-        cv.rect(cx, y, 2, 2, INK);
-    }
-    cv.set(x + len / 2, y + 3, 0xFF2E8B57); // the notch
+    for i in 0..4 { let cx = x + 1 + ((len - 4) as f32 * i as f32 / 3.0).round() as i32; cv.rect(cx, y, 2, 2, INK); }
 }
-
-fn pill(cv: &mut Canvas, x0: i32, x1: i32) {
-    if x1 - x0 < 2 { return; }
-    // stepped rounded ends
-    let inset = |row: i32| -> i32 { let r = row.min(H - 1 - row); match r { 0 => 4, 1 => 2, 2 => 1, _ => 0 } };
-    for row in 0..H {
-        let i = inset(row);
-        let (a, b) = (x0 + i, x1 - i);
-        if b <= a { continue; }
-        cv.rect(a, row, b - a, 1, if row == 0 || row == H - 1 { EDGE } else { BG });
-        cv.set(a, row, EDGE);
-        cv.set(b - 1, row, EDGE);
+/// a dash from a to b over [t0, t1], leaving `n` copies at even steps behind it that fade out by `fade`
+fn dash(cv: &mut Canvas, t: f32, t0: f32, t1: f32, fade: f32, a: i32, b: i32, n: i32) -> i32 {
+    let p = ease_io(prog(t, t0, t1));
+    let x = lerp(a as f32, b as f32, p);
+    if t >= t0 {
+        for k in 1..=n {
+            let at = k as f32 / (n + 1) as f32;
+            if p < at { continue; }   // a copy appears once the dash has passed its place
+            ghost(cv, lerp(a as f32, b as f32, at), FLOOR, 0.85 * (1.0 - prog(t, t1, fade)));
+        }
     }
+    x
 }
 
 /// the frame at `t` seconds
 pub fn frame(cv: &mut Canvas, t: f32) {
     cv.clear();
-    // the pill opens from its middle (stepped), and closes back at the end
-    let open = ease_out(prog(t, 0.0, 0.4)) * (1.0 - ease_in(prog(t, 4.95, SECONDS)));
-    let half = (W as f32 / 2.0 * open).round() as i32;
-    let (x0, x1) = (W / 2 - half, W / 2 + half);
-    pill(cv, x0, x1);
-    let ground = H - 3;
+    let (mut x, mut ground, mut shape, mut look) = (LEFT, FLOOR, Shape::Normal, 0);
+    let blink = (t > 0.85 && t < 0.93) || (t > 3.55 && t < 3.63);
+    let wink = t > 3.9 && t < 4.2;
 
-    // ---- act 1: the drop, the landing, the headset
-    let mut ox = 14;
-    let mut oy = ground;
-    let mut shape = Shape::Normal;
-    if t < 0.85 {
-        oy = lerp(-4.0, ground as f32, ease_in(prog(t, 0.3, 0.85)));
-        shape = if t > 0.6 { Shape::Stretch } else { Shape::Normal };
-    } else if t < 0.97 {
+    // 1. the drop and the landing
+    if t < 0.45 { ground = lerp(-3.0, FLOOR as f32, ease_in(prog(t, 0.0, 0.45))); shape = if t > 0.25 { Shape::Stretch } else { Shape::Normal }; }
+    else if t < 0.57 {
         shape = Shape::Squash;
-        if t < 0.95 { for (dx, dy) in [(-9, 0), (-8, -1), (8, 0), (9, -1)] { cv.set(ox + dx, ground - 1 + dy, 0xFF8E8E93); } } // dust
-    } else if t < 1.05 {
-        shape = Shape::Stretch;
-        oy = ground - 1;
+        for (dx, dy) in [(-6, 0), (-5, -1), (5, 0), (6, -1)] { cv.set(LEFT + dx, FLOOR + dy, DECK); }
     }
-    let headset = if t < 1.05 { None } else { Some(lerp(-5.0, 0.0, ease_out(prog(t, 1.05, 1.3)))) };
-    let mut look = 0;
-    let blink = (t > 1.75 && t < 1.85) || (t > 4.0 && t < 4.08);
-    let wink = t > 4.55 && t < 4.95;
+    if t > 0.6 && t < 0.95 { look = 1; }
 
-    // ---- the title, letter by letter, each popping up; then they fall away
-    let title = "MODO OMEGA";
-    let tx0 = 27;
-    let mut tx = tx0;
-    for (i, ch) in title.chars().enumerate() {
-        let at = 1.3 + i as f32 * 0.09;
-        let w = glyph(ch).first().map_or(2, |r| r.len() as i32);
-        if t >= at && ch != ' ' {
-            let pop = if t < at + 0.06 { 2 } else if t < at + 0.12 { -1 } else { 0 };
-            let fall = if t > 2.55 + i as f32 * 0.03 { ((t - 2.55 - i as f32 * 0.03) * 40.0).powi(2) as i32 / 6 } else { 0 };
-            let col = if i >= 5 { BLUE } else { WHITE };
-            cv.text(tx, 8 + pop + fall, &ch.to_string(), col);
-        }
-        tx += w + 1;
+    // 2. frame generation: across with 1 copy in between (2x), back with 3 (4x)
+    if t >= 0.95 && t < 1.95 {
+        x = dash(cv, t, 0.95, 1.3, 1.6, LEFT, RIGHT, 1);
+        shape = if t < 1.0 { Shape::Squash } else if t < 1.3 { Shape::Stretch } else if t < 1.38 { Shape::Squash } else { Shape::Normal };
+        look = if t < 1.3 { 1 } else { -1 };
     }
-    if t > 2.25 && t < 2.55 { cv.sprite(tx + 1, 6, &[".#.", "###", ".#."], |_| KRAFT); } // a sparkle after the title
+    if t >= 1.55 && t < 2.3 {
+        x = dash(cv, t, 1.6, 1.95, 2.3, RIGHT, LEFT, 3);
+        shape = if t < 1.65 { Shape::Squash } else if t < 1.95 { Shape::Stretch } else if t < 2.03 { Shape::Squash } else { Shape::Normal };
+        look = -1;
+    }
 
-    // ---- act 2: the RAM stick, two stomps
-    let ram_y = ground - 4;
-    let ram_x_in = lerp(W as f32 + 2.0, 50.0, ease_out(prog(t, 2.75, 3.1)));
-    let len = if t < 3.55 { 26 } else if t < 3.95 { 19 } else { 13 };
-    if t > 2.75 { ram(cv, ram_x_in, ram_y, len); }
-    let ram_mid = 50 + len / 2;
-    if t >= 2.6 { look = 1; } // eyes on the RAM
-    if t >= 3.15 && t < 3.55 {
-        // hop onto it
-        let p = prog(t, 3.15, 3.55);
-        ox = lerp(14.0, 63.0, p);
-        oy = lerp(ground as f32, ram_y as f32, p) + hop(p, 8.0);
+    // 3. memory compression: the stick slides in, two stomps, it shrinks, freed bits fly out
+    let ram_y = FLOOR - 3;
+    let len = if t < 2.95 { 16 } else if t < 3.35 { 12 } else { 8 };
+    let ram_mid = W / 2 + 2;
+    if t >= 2.2 && t < 4.25 {
+        let rx = lerp(W as f32 + 1.0, (ram_mid - len / 2) as f32, ease_out(prog(t, 2.2, 2.5)));
+        ram(cv, if t < 2.95 { rx } else { ram_mid - len / 2 }, ram_y, len);
+        if t >= 2.3 && t < 2.6 { look = 1; }
+    }
+    if t >= 2.6 && t < 2.95 {
+        let p = prog(t, 2.6, 2.95);
+        x = lerp(LEFT as f32, ram_mid as f32, p);
+        ground = lerp(FLOOR as f32, (ram_y - 1) as f32, p) + hop(p, 7.0);
         shape = if p < 0.15 { Shape::Squash } else if p < 0.5 { Shape::Stretch } else { Shape::Normal };
-    } else if t >= 3.55 {
-        ox = ram_mid;
-        oy = ram_y;
-        // stomp 1 at 3.55, a smaller hop, stomp 2 at 3.95; then a happy little bounce
-        let small = prog(t, 3.65, 3.95);
-        if t < 3.65 { shape = Shape::Squash; }
-        else if t < 3.95 { oy = ram_y + hop(small, 5.0); shape = if small < 0.5 { Shape::Stretch } else { Shape::Normal }; }
-        else if t < 4.05 { shape = Shape::Squash; }
-        else if t < 4.45 { oy = ram_y + hop(prog(t, 4.05, 4.45), 3.0); }
-        // freed memory: "+" bits flying out of each stomp
-        for (s, at) in [(0, 3.55f32), (1, 3.95)] {
-            let f = prog(t, at, at + 0.6);
+    } else if t >= 2.95 && t < 4.25 {
+        x = ram_mid; ground = ram_y - 1;
+        let small = prog(t, 3.05, 3.35);
+        if t < 3.05 || (t >= 3.35 && t < 3.45) { shape = Shape::Squash; }
+        else if t < 3.35 { ground += hop(small, 5.0); shape = if small < 0.5 { Shape::Stretch } else { Shape::Normal }; }
+        for (s, at) in [(0, 2.95f32), (1, 3.35)] {
+            let f = prog(t, at, at + 0.55);
             if f > 0.0 && f < 1.0 {
-                for (k, dir) in [-1i32, 1].iter().enumerate() {
-                    let px = ram_mid + dir * (lerp(4.0, 14.0, f) + s * 2);
-                    let py = ram_y - lerp(1.0, 7.0, ease_out(f)) + k as i32;
-                    cv.text(px - 1, py - 2, "+", if s == 0 { SKY } else { WHITE });
+                for dir in [-1i32, 1] {
+                    let px = ram_mid + dir * (lerp(5.0, 12.0, f) + s);
+                    let py = ram_y - lerp(1.0, 8.0, ease_out(f));
+                    cv.rect(px, py, 1, 1, if s == 0 { SKY } else { WHITE });
+                    cv.set(px, py - 1, if s == 0 { SKY } else { WHITE });
                 }
             }
         }
-        if t > 4.1 { cv.text(72, 7, "V", GREEN); }
+        if t > 3.5 { cv.sprite(W - 6, 1, &CHECK, |_| GREEN); }
     }
-    if t >= 0.3 { omega(cv, ox, oy, shape, look, blink, wink, headset); }
-    cv.keep_cols(x0, x1);
+
+    // 4. the wink, then up and out of the top
+    if t >= 4.25 {
+        let p = prog(t, 4.25, SECONDS);
+        x = ram_mid; ground = lerp((ram_y - 1) as f32, -10.0, ease_in(p));
+        shape = if p < 0.1 { Shape::Squash } else { Shape::Stretch };
+    }
+    omega(cv, x, ground, shape, look, blink, wink);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn count(cv: &Canvas, f: impl Fn(C) -> bool) -> usize { cv.px.iter().filter(|&&c| f(c)).count() }
     #[test]
     fn the_story_beats_are_on_screen() {
         let mut cv = Canvas::new(W, H);
-        let blue_at = |cv: &Canvas| (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).filter(|&(x, y)| cv.get(x, y) == BLUE).count();
-        frame(&mut cv, 0.1);
-        assert_eq!(blue_at(&cv), 0, "the pill opens first");
-        frame(&mut cv, 1.6);
-        assert!(blue_at(&cv) > 25, "Omeguinha (the logo Ω) on screen");
+        frame(&mut cv, 0.7);
+        assert!(count(&cv, |c| c == BLUE) > 25, "Omeguinha has landed");
+        assert_eq!(count(&cv, |c| c != NONE && c >> 24 != 0xFF), 0, "no copies yet");
+        frame(&mut cv, 1.9);
+        assert!(count(&cv, |c| c != NONE && c >> 24 != 0xFF) > 30, "see-through copies left by the dash back");
         frame(&mut cv, 3.7);
-        assert!(cv.get(30, 10) == BG, "the title has fallen away");
+        assert!(count(&cv, |c| c == 0xFF2E8B57) > 0 && count(&cv, |c| c == GREEN) > 0, "the squeezed stick and the check");
         frame(&mut cv, SECONDS);
-        assert!(cv.px.iter().all(|&c| c == NONE), "closed at the end");
+        assert_eq!(count(&cv, |c| c == BLUE), 0, "gone out of the top at the end");
+        // no text anywhere: nothing but Omeguinha, its copies, the stick, the bits and the check
     }
 }
 
@@ -181,10 +158,10 @@ mod sheets {
     use super::*;
     #[test]
     #[ignore]
-    fn sheet_pill() {
+    fn sheet_omega() {
         let mut frames = vec![];
         let mut t = 0.0;
         while t <= SECONDS { let mut cv = Canvas::new(W, H); frame(&mut cv, t); frames.push(cv); t += 1.0 / 6.0; }
-        sheet("omega", &frames, 4, 3);
+        sheet("omega", &frames, 6, 4);
     }
 }

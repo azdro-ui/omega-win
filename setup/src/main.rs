@@ -27,6 +27,7 @@ macro_rules! file { ($rel:literal, $src:literal) => { ($rel, include_bytes!(conc
 const PAYLOAD: &[(&str, &[u8])] = &[
     file!("omega.ico", "../brand/logo/final/symbol/favicon.ico"),
     file!("dock/omega-dock.exe", "../dock/bin/omega-dock.exe"),
+    file!("dock/omega-turbo.exe", "../turbo/bin/omega-turbo.exe"),
     file!("dock/install-dock.ps1", "steps/install-dock.ps1"),
     file!("ram/install-ram-engine.ps1", "../ram/install-ram-engine.ps1"),
     file!("ram/uninstall-ram-engine.ps1", "../ram/uninstall-ram-engine.ps1"),
@@ -72,7 +73,7 @@ const COMPONENTS: &[(&str, &str, &str, bool)] = &[
     ("dock", "Dock", "A pílula que substitui a barra de tarefas: apps, música, rede, som, baterias e o Claude trabalhando. Arraste qualquer item para mudar de lugar.", false),
     ("ram", "Motor de memória", "Comprime a memória dos apps parados e libera RAM para o que você está usando. Inclui o painel de personalização.", false),
     ("claude", "Claude no dock", "Mostra no dock o que o Claude Code está fazendo (hooks em ~/.claude/settings.json).", false),
-    ("rustyfiles", "Rusty Files", "Explorador de arquivos rápido, feito em Rust. Baixado do GitHub oficial do projeto.", false),
+    ("rustyfiles", "Rusty Files", "Explorador de arquivos bem mais rápido, feito em Rust. O Omega e o Windows funcionam melhor com ele, mas é você quem escolhe. Baixado do GitHub oficial do projeto.", false),
     ("gpu", "Camada da placa de vídeo", "Acompanha a GPU NVIDIA nos jogos e aplica ajustes com backup e reversão.", true),
     ("console", "Modo Console", "Pausa serviços e apps de fundo enquanto você joga; tudo volta ao sair do jogo.", true),
     ("visual", "Visual do Windows", "Modo escuro no azul do Omega, Explorer, Iniciar e Notificações redesenhados, cantos, animações e menus. Instala o Windhawk e o Nilesoft Shell.", true),
@@ -99,6 +100,8 @@ static UNINSTALL: AtomicBool = AtomicBool::new(false);
 static REMOVE_APPDIR: AtomicBool = AtomicBool::new(false); // set once uninstalled: the folder goes after this program exits
 static QUIT: AtomicBool = AtomicBool::new(false);
 static TOKEN: OnceLock<String> = OnceLock::new();
+/// the quiz's answers, as panel settings (pointer -> value), written to settings.json when installing
+static PREFS: Mutex<Option<Value>> = Mutex::new(None);
 fn st() -> std::sync::MutexGuard<'static, State> { ST.lock().unwrap_or_else(|e| e.into_inner()) }
 fn set(id: &str, state: &str) { if let Some(s) = st().steps.iter_mut().find(|s| s.0 == id) { s.2 = state.into(); } }
 fn log(line: &str) { let mut s = st(); s.log.push_str(line.trim_end()); s.log.push('\n'); }
@@ -301,6 +304,7 @@ fn start(body: &str) -> String {
         .chain(COMPONENTS.iter().filter(|c| chosen.iter().any(|x| x == c.0) && available(c.0).is_ok()).map(|c| (c.0, c.1)))
         .collect();
     if !begin(steps) { return "{\"ok\":false}".into(); }
+    *PREFS.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::from_str::<Value>(body).ok().and_then(|v| v.get("prefs").cloned());
     std::thread::spawn(install);
     "{\"ok\":true}".into()
 }
@@ -314,6 +318,14 @@ fn install() {
     if let Err(e) = &r { log(&e.to_string()); }
     set("prep", if r.is_ok() { "done" } else { "error" });
     if r.is_err() { finish(); return; }
+    // the quiz's answers, before the dock and the engine start reading them
+    let prefs = PREFS.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let (Some(p), false) = (prefs, demo) {
+        let f = home().join(r".omega\settings.json");
+        let cur = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()).unwrap_or(json!({}));
+        let _ = std::fs::create_dir_all(home().join(".omega"));
+        if let Err(e) = std::fs::write(&f, serde_json::to_string_pretty(&merge_prefs(cur, &p)).unwrap_or_default()) { log(&format!("preferências: {e}")); }
+    }
     for id in ids.iter().filter(|i| ["dock", "ram", "claude", "rustyfiles"].contains(&i.as_str())) {
         set(id, "running");
         let r = if demo { pause(1400); Ok(()) } else {
@@ -341,6 +353,27 @@ fn install() {
     }
     if !demo { record(); }
     finish();
+}
+
+/// The settings the quiz may set (the panel's own keys, prefs.rs ranges): only these, and only as a bool or a number in
+/// range, go into settings.json; everything else already there stays.
+const QUIZ_KEYS: &[(&str, f64, f64)] = &[
+    ("/dock/autohide", 0.0, 0.0), ("/dock/magnify", 0.0, 60.0), ("/dock/previews", 0.0, 0.0), ("/dock/preview_ms", 150.0, 2000.0),
+    ("/dock/omega_pill", 0.0, 0.0), ("/dock/show_media", 0.0, 0.0), ("/dock/show_brightness", 0.0, 0.0), ("/dock/show_drives", 0.0, 0.0),
+    ("/dock/show_capture", 0.0, 0.0), ("/dock/show_desktop", 0.0, 0.0), ("/dock/show_batteries", 0.0, 0.0), ("/notify/low_battery", 0.0, 0.0),
+    ("/games/perf_mode", 0.0, 0.0),
+];
+fn merge_prefs(mut cur: Value, prefs: &Value) -> Value {
+    if !cur.is_object() { cur = json!({}); }
+    for (k, lo, hi) in QUIZ_KEYS {
+        let Some(v) = prefs.get(*k) else { continue };
+        let ok = if lo == hi { v.is_boolean() } else { v.as_f64().is_some_and(|n| n >= *lo && n <= *hi && n.fract() == 0.0) };
+        if !ok { continue; }
+        let Some((sec, key)) = k[1..].split_once('/') else { continue };
+        if !cur[sec].is_object() { cur[sec] = json!({}); }
+        cur[sec][key] = v.clone();
+    }
+    cur
 }
 
 // ---------------------------------------------------------------- what is installed, and updating it
@@ -399,6 +432,7 @@ fn update_main() -> i32 {
 /// Windows' installed apps
 fn prepare(dir: &Path) -> Result<(), String> {
     write_payload(dir)?;
+    backup_taskbar(dir);
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let installed = dir.join("omega-setup.exe");
     if !same_file(&me, &installed) { std::fs::copy(&me, &installed).map_err(|e| format!("omega-setup.exe: {e}"))?; }
@@ -420,6 +454,28 @@ fn prepare(dir: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+/// The taskbar's pinned apps as they were before the Omega: the dock reads and edits the same pin folder, and Windows
+/// keeps its own list (order, which pins are live) in the Taskband key. Saved once, on the first install; put back by
+/// scripts\uninstall.ps1. shortcut: an install made before this existed saves the pins as they are at its next update.
+fn backup_taskbar(dir: &Path) {
+    let b = dir.join("backup");
+    let pins = b.join("taskbar-pins");
+    if pins.exists() { return; }
+    if std::fs::create_dir_all(&pins).is_err() { return; }
+    let src = PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+    for e in std::fs::read_dir(&src).into_iter().flatten().flatten() { let _ = std::fs::copy(e.path(), pins.join(e.file_name())); }
+    let reg = b.join("taskband.reg").to_string_lossy().into_owned();
+    if let Err(e) = run("reg.exe", &["export", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband", &reg, "/y"].map(OsStr::new)) { log(&format!("barra de tarefas: {e}")); }
+}
+/// tools the Omega installed itself (not ones the PC already had): only these go when uninstalling with the tools
+fn tools_file() -> PathBuf { appdir().join(r"backup\tools-installed.txt") }
+fn note_tool(id: &str) {
+    let _ = std::fs::create_dir_all(appdir().join("backup"));
+    let _ = std::fs::OpenOptions::new().create(true).append(true).open(tools_file()).and_then(|mut f| f.write_all(format!("{id}\r\n").as_bytes()));
+}
+/// was this tool installed by the Omega? With no record (an install older than the record), yes: the old behaviour
+fn omega_tool(id: &str) -> bool { std::fs::read_to_string(tools_file()).map_or(true, |t| t.lines().any(|l| l.trim() == id)) }
+
 fn write_payload(dir: &Path) -> Result<(), String> {
     for (rel, bytes) in PAYLOAD {
         let p = dir.join(rel);
@@ -439,15 +495,17 @@ fn rusty_files() -> Result<(), String> {
     let r = run(&setup, &["--silent".as_ref()]);
     let _ = std::fs::remove_file(&setup);
     r?;
-    if rusty_dir().join(r"current\rustyfiles.exe").exists() { Ok(()) } else { Err("o instalador do Rusty Files terminou, mas o app não apareceu".into()) }
+    if !rusty_dir().join(r"current\rustyfiles.exe").exists() { return Err("o instalador do Rusty Files terminou, mas o app não apareceu".into()); }
+    note_tool("rustyfiles");
+    Ok(())
 }
 
 // ---------------------------------------------------------------- uninstalling
 fn start_uninstall(body: &str) -> String {
     let v: Value = serde_json::from_str(body).unwrap_or_default();
     let (tools, purge) = (v["tools"].as_bool().unwrap_or(false), v["purge"].as_bool().unwrap_or(false));
-    let mut steps = vec![("hooks", "Claude no dock"), ("system", "Dock, memória, placa de vídeo e visual")];
-    if tools { steps.push(("tools", "Windhawk, Nilesoft Shell e Rusty Files")); }
+    let mut steps = vec![("hooks", "Claude no dock"), ("system", "Dock, memória, placa de vídeo, visual e barra de tarefas")];
+    if tools { steps.push(("tools", "Ferramentas que vieram com o Omega")); }
     steps.push(("files", if purge { "Arquivos e preferências" } else { "Arquivos do Omega" }));
     if !begin(steps) { return "{\"ok\":false}".into(); }
     std::thread::spawn(move || uninstall(tools, purge));
@@ -475,7 +533,7 @@ fn uninstall(tools: bool, purge: bool) {
         step("tools", &|| {
             if demo { pause(1200); return Ok(()); }
             let up = rusty_dir().join("Update.exe");
-            if up.exists() { run(&up, &["--uninstall".as_ref()]) } else { Ok(()) }
+            if up.exists() && omega_tool("rustyfiles") { run(&up, &["--uninstall".as_ref()]) } else { Ok(()) }
         });
     }
     step("files", &|| {
@@ -552,6 +610,17 @@ mod tests {
         without_hooks(&mut v);
         assert_eq!(v["model"], "x");
         assert_eq!(v["hooks"], json!({ "Stop": [{ "hooks": [{ "type": "command", "command": "other" }] }] }), "only the user's own hook is left");
+    }
+    #[test]
+    fn quiz_answers_go_into_the_panel_settings() {
+        let cur = json!({ "dock": { "magnify": 26, "aliases": { "a": "Mouse" } }, "ram": { "p7_pct": 30 } });
+        let prefs = json!({ "/dock/magnify": 45, "/dock/autohide": false, "/games/perf_mode": true, "/dock/preview_ms": 99999, "/ram/p7_pct": 99, "/dock/previews": "yes" });
+        let v = merge_prefs(cur, &prefs);
+        assert_eq!((v["dock"]["magnify"].clone(), v["dock"]["autohide"].clone(), v["games"]["perf_mode"].clone()), (json!(45), json!(false), json!(true)));
+        assert_eq!(v["dock"]["aliases"]["a"], "Mouse", "what was there stays");
+        assert!(v["dock"].get("preview_ms").is_none() && v["dock"].get("previews").is_none(), "out of range / wrong type dropped");
+        assert_eq!(v["ram"]["p7_pct"], 30, "keys the quiz doesn't own are never touched");
+        assert_eq!(merge_prefs(json!(null), &json!({ "/dock/magnify": 0 })), json!({ "dock": { "magnify": 0 } }));
     }
     #[test]
     fn the_payload_is_all_there() {

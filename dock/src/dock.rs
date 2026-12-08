@@ -37,6 +37,8 @@ pub const WM_NET: u32 = WM_APP + 3;
 pub const WM_MEDIA: u32 = WM_APP + 4;
 pub const WM_TRAY: u32 = WM_APP + 5;
 pub const WM_DEMO: u32 = WM_APP + 6;
+/// the taskbar or Start took the foreground (agent_win): back above the taskbar
+pub const WM_RAISE: u32 = WM_APP + 7;
 pub const WM_MOUSELEAVE_: u32 = 0x02A3; // not exported by windows 0.58
 
 const T_CONCEAL: usize = 1;
@@ -50,6 +52,7 @@ const T_PANEL: usize = 9;
 const T_OMEGA: usize = 10;
 const T_CLAWD: usize = 11;
 const T_HOLD: usize = 12;
+const T_RAISE: usize = 13;
 const HOLD_MS: u32 = 320; // click and hold: the item lifts, ready to be dragged
 const SHIFT_SPRING: (f32, f32) = (0.32, 0.8); // neighbours making room under a drag: one soft overshoot
 const LIFT_SPRING: (f32, f32) = (0.26, 0.62); // the dragged item rising off the pill, a little bouncy
@@ -100,7 +103,7 @@ pub enum Kind {
 /// The Claude slot's own visuals: the mascot (animated by the compositor) and the status lines.
 struct ClaudeParts { label: SpriteVisual, detail: SpriteVisual, grid: anim::PixelGrid }
 
-/// The "Modo Omega" pill's window and its pixel canvas.
+/// The "Modo Omega" window (Omeguinha, small, top right) and its pixel canvas.
 struct OmegaWin { hwnd: HWND, _target: DesktopWindowTarget, grid: anim::PixelGrid, cv: pixel::Canvas, t0: Instant }
 
 struct Item {
@@ -255,6 +258,10 @@ pub struct Dock {
     wheel_at: Instant,
     slider_drag: bool,
     zebar: Option<(HWND, bool)>,
+    /// the monitor the dock is on (HMONITOR, 0 = primary): the one whose bottom edge was pushed last
+    mon: isize,
+    /// a right-click menu is open (its modal loop still runs the conceal timer)
+    menu_open: bool,
 }
 
 fn v2(x: f32, y: f32) -> Vector2 { Vector2 { X: x, Y: y } }
@@ -341,7 +348,7 @@ impl Dock {
             bright_at: Instant::now() - Duration::from_secs(10), drives: Vec::new(), devices: Vec::new(), known_levels, prev_levels: HashMap::new(),
             clock: Default::default(), svg_cache: HashMap::new(), agent: None, tx, rx, audio: None, media: None, media_rx, tray: None,
             tray_rx, _net_watch: None, maxed: false, hot: false, fullscreen: false, perf: false, game: false, edge_started: false, pending_menu: None,
-            wheel_at: Instant::now(), slider_drag: false, zebar: None, claude: None, omega: None, clawd: None,
+            wheel_at: Instant::now(), slider_drag: false, zebar: None, claude: None, omega: None, clawd: None, mon: 0, menu_open: false,
         };
         d.root.Children()?.InsertAtTop(&d.tip.vis)?;
         // sources: each wakes the UI thread with its own message
@@ -629,10 +636,10 @@ impl Dock {
         if let Err(e) = p.grid.show(&cv.px) { log(&format!("clawd: {e}")); }
     }
 
-    /// The "Modo Omega" pill, top right, over whatever is in front (a game): its own click-through, never-activated
+    /// "Modo Omega": Omeguinha acting out frame generation and memory compression, small in the top-right corner, over whatever is in front (a game): its own click-through, never-activated
     /// window, painted 12 times a second (omega.rs) for a few seconds, then hidden.
     pub fn omega_show(&mut self) {
-        if let Err(e) = self.omega_show_inner() { log(&format!("omega pill: {e}")); }
+        if let Err(e) = self.omega_show_inner() { log(&format!("modo omega: {e}")); }
     }
     fn omega_px(&self) -> f32 { (3.0 * self.s).round().max(3.0) }
     fn omega_show_inner(&mut self) -> Result<()> {
@@ -800,20 +807,31 @@ impl Dock {
         let _ = self.draw();
     }
 
-    /// Window size and place for the current slots, bottom-centre; tells the agent where the pill is (its "smart hide"
-    /// looks for windows touching the dock band).
+    /// The dock's monitor (the primary one when unset or unplugged); the agent reads it for "a maximized window is in front"
+    /// and to open launched apps there.
+    fn monitor(&mut self) -> RECT {
+        unsafe {
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if self.mon == 0 || !GetMonitorInfoW(HMONITOR(self.mon as _), &mut mi).as_bool() {
+                let p = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+                self.mon = p.0 as isize;
+                let _ = GetMonitorInfoW(p, &mut mi);
+            }
+            crate::agent_win::DOCK_MON.store(self.mon, std::sync::atomic::Ordering::Relaxed);
+            mi.rcMonitor
+        }
+    }
+
+    /// Window size and place for the current slots, bottom-centre of the dock's monitor.
     fn relayout(&mut self) -> Result<()> {
         let s = self.s;
         let slots: Vec<Slot> = self.items.iter().map(|it| self.slot(&it.kind)).collect();
         self.lay = layout(&slots, s, PANEL_ROOM);
         log(&format!("layout {}", self.items.iter().zip(&self.lay.centers).map(|(it, c)| format!("{:?}@{}", it.kind, *c as i32)).collect::<Vec<_>>().join(" ")));
         if self.a.resting() && self.a.to == 0.0 { self.x.set(self.lay.pill_w / 2.0, true); }
-        let (sw, sh) = screen();
-        let (x, y) = ((sw - self.lay.win_w) / 2, sh - self.lay.win_h - (BOTTOM * s) as i32);
+        let m = self.monitor();
+        let (x, y) = (m.left + (m.right - m.left - self.lay.win_w) / 2, m.bottom - self.lay.win_h - (BOTTOM * s) as i32);
         unsafe { SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, self.lay.win_w, self.lay.win_h, SWP_NOACTIVATE)?; }
-        let band = ((PILL_H + BOTTOM) * s).round() as i32;
-        let place = format!("place {} {} {} {}", x + self.lay.pill_x as i32, sh - band, self.lay.pill_w as i32, band);
-        self.send(&place);
         if let Some(k) = self.panel.as_ref().map(|p| p.kind) { let _ = self.build_panel(k); }
         self.set_region();
         Ok(())
@@ -915,12 +933,20 @@ impl Dock {
 
     // ---------- reveal / conceal ----------
 
+    /// Something in front wants the screen: a maximized window ("hide over maximized windows" can be switched off in the
+    /// panel), full screen, or a game (any game, on any monitor: no dock to click into while playing).
+    fn covered(&self) -> bool { (self.maxed && crate::settings::flag("/dock/autohide", true)) || self.fullscreen || self.game }
+
+    /// The dock is in use and must stay up: hovered, called from the edge, a panel, a drag, a right-click menu, or the
+    /// window previews being looked at (2026-12-08: it slid away under the previews and under its own menus).
+    fn in_use(&self) -> bool {
+        self.hot || self.hovering || self.panel.is_some() || self.reo.is_some() || self.menu_open || crate::agent_win::preview_visible()
+    }
+
     /// tray.js syncReveal: shown on the desktop and over normal windows; out of the way of maximized windows and
     /// full-screen games; back from the bottom edge (the agent reports `hot`, and never over a game).
     fn sync_reveal(&mut self) {
-        // "hide over maximized windows" can be switched off in the panel; full screen and games always hide it
-        let maxed = self.maxed && crate::settings::flag("/dock/autohide", true);
-        let want = self.hot || self.hovering || self.panel.is_some() || (!maxed && !self.fullscreen);
+        let want = self.in_use() || !self.covered();
         unsafe {
             if want {
                 let _ = KillTimer(self.hwnd, T_CONCEAL);
@@ -931,13 +957,15 @@ impl Dock {
                     self.kick();
                 }
             } else if self.hide.to != 1.0 {
-                if self.fullscreen { self.conceal(); } else { SetTimer(self.hwnd, T_CONCEAL, CONCEAL_MS, None); }
+                if self.fullscreen || self.game { self.conceal(); } else { SetTimer(self.hwnd, T_CONCEAL, CONCEAL_MS, None); }
             }
         }
     }
 
     fn conceal(&mut self) {
-        if self.hot || self.hovering || self.panel.is_some() || !(self.maxed || self.fullscreen) { return; } // changed meanwhile
+        if !self.covered() { return; } // changed meanwhile
+        // still in use (previews, a menu): look again shortly; nothing else would call this once they go
+        if self.in_use() { unsafe { SetTimer(self.hwnd, T_CONCEAL, CONCEAL_MS, None); } return; }
         self.hide_tip();
         self.hide.set(1.0, false);
         self.kick();
@@ -958,9 +986,16 @@ impl Dock {
                     Err(e) => log(&format!("icon {key}: {e}")),
                 },
                 Msg::Chrome { maxed } => { self.maxed = maxed; self.sync_reveal(); continue; }
-                Msg::Hot(h) => { self.hot = h; self.sync_reveal(); continue; }
+                Msg::Hot(h) => {
+                    self.hot = h;
+                    // pushed against another monitor's bottom edge: the dock moves there
+                    let m = crate::edge::hot_monitor();
+                    if h && m != 0 && m != self.mon { self.mon = m; let _ = self.relayout(); }
+                    self.sync_reveal();
+                    continue;
+                }
                 Msg::Fullscreen(on) => { self.fullscreen = on; crate::edge::set_enabled(!(self.fullscreen || self.game)); self.sync_reveal(); continue; }
-                Msg::Perf { on, game } => { self.perf = on; self.game = game; crate::edge::set_enabled(!(self.fullscreen || self.game)); continue; }
+                Msg::Perf { on, game } => { self.perf = on; self.game = game; crate::edge::set_enabled(!(self.fullscreen || self.game)); self.sync_reveal(); continue; }
                 Msg::Menu { key, tasks, pinned, wins, can_pin } => {
                     if self.pending_menu.as_deref() == Some(key.as_str()) {
                         self.pending_menu = None;
@@ -1104,6 +1139,7 @@ impl Dock {
             T_MENU => { if let Some(k) = self.pending_menu.take() { let pinned = self.app(&k).is_some_and(|a| a.pin.is_some()); let wins = self.app(&k).map_or(0, |a| a.wins.len()); self.app_menu(&k, &[], pinned, wins, false); } }
             T_PANEL => { if !self.hovering && !self.slider_drag { self.close_panel(); } }
             T_HOLD => self.start_drag(),
+            T_RAISE => self.raise_top(false),
             T_OMEGA => self.omega_frame(),
             T_CLAWD => { self.claude_frame(); if self.clawd.is_some() { unsafe { SetTimer(self.hwnd, T_CLAWD, pixel::FRAME_MS, None); } } }
             _ => {}
@@ -1484,7 +1520,14 @@ impl Dock {
 
     // ---------- menus (native, dark) ----------
 
-    fn popup(&self, items: &[(usize, String, bool)]) -> usize {
+    fn popup(&mut self, items: &[(usize, String, bool)]) -> usize {
+        self.menu_open = true;
+        let cmd = self.popup_inner(items);
+        self.menu_open = false;
+        self.sync_reveal();
+        cmd
+    }
+    fn popup_inner(&self, items: &[(usize, String, bool)]) -> usize {
         unsafe {
             let Ok(m) = CreatePopupMenu() else { return 0 };
             for (id, text, checked) in items {
@@ -1823,7 +1866,17 @@ impl Dock {
 
     pub fn zebar_window(&self) -> Option<HWND> { self.zebar.map(|z| z.0) }
 
+    /// Back above the taskbar (WM_RAISE): now, and once more when the taskbar's slide-up has ended.
+    pub fn raise_top(&mut self, again: bool) {
+        if self.hide.to != 0.0 { return; }
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if again { SetTimer(self.hwnd, T_RAISE, 350, None); }
+        }
+    }
+
     pub fn set_scale(&mut self, s: f32) {
+        crate::edge::refresh_monitors(); // also a display change (monitor plugged, unplugged, rearranged)
         self.s = s;
         self.svg_cache.clear();
         for it in &mut self.items { it.sig.clear(); }

@@ -49,10 +49,6 @@ impl Canvas {
             }
         }
     }
-    /// clears everything outside columns x0..x1 (a growing / shrinking frame)
-    pub fn keep_cols(&mut self, x0: i32, x1: i32) {
-        for y in 0..self.h { for x in 0..self.w { if x < x0 || x >= x1 { self.px[(y * self.w + x) as usize] = NONE; } } }
-    }
     /// pixel font, 5 rows tall; returns the width drawn
     pub fn text(&mut self, x: i32, y: i32, s: &str, c: C) -> i32 {
         let mut cx = x;

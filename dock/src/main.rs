@@ -98,6 +98,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_MEDIA => d.on_media(),
         WM_TRAY => d.on_tray(),
         WM_DEMO => d.omega_show(),
+        WM_RAISE => d.raise_top(true),
         WM_TIMER => d.on_timer(wp.0),
         WM_DISPLAYCHANGE | WM_DPICHANGED => d.set_scale(unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0),
         WM_DESTROY => {
