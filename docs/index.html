@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Omega-Win · Documentação</title>
+<meta name="description" content="Omega-Win: personalização e desempenho para o Windows 11, escrito em Rust. Dock nativo, motor de memória, Modo Console, camada da placa de vídeo e um visual coeso no azul do Omega.">
+<meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1f1e1d" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="assets/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<style>
+  :root {
+    --bg: #faf9f5; --panel: #ffffff; --ink: #141413; --ink-2: #5e5d59; --ink-3: #75726a; --line: #e8e6dc; --line-2: #f0eee6; --stage: #f0eee6;
+    --blue: #3884fc; --blue-ink: #1f5fcc; --blue-wash: rgba(56, 132, 252, .09); --blue-ring: rgba(56, 132, 252, .45);
+    --danger: #c4452f; --ok: #2f8a5b; --amber: #9a6a12; --amber-wash: rgba(217, 162, 58, .13);
+    --serif: "Tiempos Headline", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+    --sans: "Styrene A", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --mono: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+    --r: 14px;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1f1e1d; --panel: #262624; --ink: #f0eee6; --ink-2: #b7b5ab; --ink-3: #96938a; --line: #3a3936; --line-2: #2f2e2c; --stage: #191817;
+      --blue-ink: #8fbcff; --blue-wash: rgba(56, 132, 252, .14); --amber: #f0c36a; --amber-wash: rgba(240, 195, 106, .1); --danger: #f08a75; }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+  a { color: var(--blue-ink); text-underline-offset: 2px; }
+  a:focus-visible, button:focus-visible, summary:focus-visible { outline: none; box-shadow: 0 0 0 4px var(--blue-ring); border-radius: 8px; }
+  code, kbd { font: 13.5px var(--mono); }
+  code { background: var(--line-2); border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere; }
+  kbd { display: inline-block; border: 1px solid var(--line); border-bottom-width: 2px; background: var(--panel); border-radius: 6px; padding: 0 6px; font-size: 12.5px; line-height: 1.6; }
+  .skip { position: absolute; left: -999px; top: 8px; background: var(--blue); color: #fff; padding: 8px 14px; border-radius: 9px; z-index: 10; }
+  .skip:focus { left: 12px; }
+  .shell { display: grid; grid-template-columns: 268px minmax(0, 1fr); min-height: 100vh; }
+
+  /* ---- side */
+  aside { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 26px 16px 22px 24px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 18px; }
+  .brand { display: flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; }
+  .mark { width: 38px; height: 38px; border-radius: 11px; background: var(--blue); display: grid; place-items: center; flex: none; }
+  .mark img { width: 24px; height: 24px; image-rendering: pixelated; }
+  .brand b { display: block; font: 600 19px/1.1 var(--serif); letter-spacing: -.01em; }
+  .brand span { color: var(--ink-3); font-size: 12.5px; }
+  .btn.menu-btn { display: none; }
+  nav { display: flex; flex-direction: column; gap: 1px; }
+  nav .grp { font: 600 11px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin: 14px 12px 6px; }
+  nav .grp:first-child { margin-top: 0; }
+  nav a { color: var(--ink-2); text-decoration: none; padding: 6px 12px; border-radius: 9px; font-size: 14px; display: flex; gap: 10px; align-items: center; }
+  nav a:hover { background: var(--line-2); color: var(--ink); }
+  nav a.on { background: var(--blue-wash); color: var(--blue-ink); font-weight: 600; }
+  nav a i { font-style: normal; width: 18px; text-align: center; opacity: .85; flex: none; }
+  .side-dl { margin-top: auto; }
+
+  /* ---- main */
+  main { padding: 40px 56px 120px; max-width: 920px; min-width: 0; }
+  section { margin-top: 72px; }
+  section > h2 { font: 500 30px/1.2 var(--serif); letter-spacing: -.015em; margin: 0 0 8px; }
+  section > p.lead { color: var(--ink-2); margin: 0 0 22px; max-width: 700px; font-size: 17px; }
+  h3 { font: 600 18px/1.3 var(--serif); margin: 30px 0 8px; }
+  p, li { max-width: 72ch; }
+  ul, ol { padding-left: 22px; }
+  li { margin: 4px 0; }
+  li::marker { color: var(--ink-3); }
+  .muted { color: var(--ink-2); }
+
+  /* ---- hero */
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 36px; align-items: center; }
+  .hero .logo { height: 30px; width: auto; display: block; margin-bottom: 26px; image-rendering: pixelated; }
+  .hero h1 { font: 500 46px/1.06 var(--serif); letter-spacing: -.025em; margin: 0 0 14px; }
+  .hero p { color: var(--ink-2); font-size: 18px; margin: 0 0 24px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .meta { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .meta span { font-size: 12.5px; font-weight: 600; color: var(--ink-2); background: var(--line-2); border-radius: 99px; padding: 3px 10px; }
+  .stage { position: relative; border-radius: 18px; background: var(--stage); border: 1px solid var(--line); padding: 12px 0 14px; display: flex; flex-direction: column; align-items: center; }
+  .stage canvas { width: 288px; max-width: 100%; height: auto; aspect-ratio: 288 / 156; image-rendering: pixelated; cursor: pointer; display: block; }
+  .bubble { position: relative; margin: 6px 14px 0; padding: 9px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; font: 500 15px/1.4 var(--serif); text-align: center; min-height: 42px; }
+  .bubble::before { content: ""; position: absolute; top: -7px; left: 50%; width: 12px; height: 12px; background: var(--panel); border-left: 1px solid var(--line); border-top: 1px solid var(--line); transform: translateX(-50%) rotate(45deg); }
+
+  /* ---- buttons */
+  .btn { display: inline-flex; align-items: center; gap: 8px; font: 600 14.5px var(--sans); border-radius: 11px; padding: 10px 18px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; text-decoration: none; white-space: nowrap; }
+  .btn:hover { border-color: var(--ink-3); }
+  .btn.pri { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .btn.pri:hover { background: #1f5fcc; border-color: #1f5fcc; }
+  .btn.block { width: 100%; justify-content: center; }
+  .btn small { font-weight: 500; opacity: .8; }
+
+  /* ---- cards, rows, tables */
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); margin: 16px 0; overflow: hidden; }
+  .card > h4 { font: 600 12.5px/1 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); margin: 0; padding: 18px 22px 6px; }
+  .row { display: flex; gap: 18px; align-items: flex-start; padding: 14px 22px; border-top: 1px solid var(--line-2); }
+  .card > h4 + .row, .card > .row:first-child { border-top: 0; }
+  .row > b, .row > .k { flex: 0 0 200px; font-weight: 600; }
+  .row > div, .row > p { margin: 0; color: var(--ink-2); min-width: 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin: 18px 0; }
+  .tile { display: block; text-decoration: none; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; transition: border-color .15s, transform .15s; }
+  .tile:hover { border-color: var(--blue); transform: translateY(-1px); }
+  .tile b { display: flex; align-items: center; gap: 8px; font-size: 15.5px; }
+  .tile b i { font-style: normal; color: var(--blue); width: 18px; text-align: center; }
+  .tile small { display: block; color: var(--ink-2); font-size: 13.5px; line-height: 1.45; margin-top: 4px; }
+  .tag { display: inline-block; font-size: 11.5px; font-weight: 600; color: var(--blue-ink); background: var(--blue-wash); border-radius: 6px; padding: 1px 7px; margin-top: 8px; }
+  .tag.gray { color: var(--ink-2); background: var(--line-2); }
+  .tablewrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+  td, th { text-align: left; vertical-align: top; padding: 11px 18px; border-top: 1px solid var(--line-2); }
+  th { font: 600 12px var(--sans); text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3); border-top: 0; white-space: nowrap; }
+  td:first-child { font-weight: 600; }
+  td .muted { display: block; font-size: 13px; font-weight: 400; }
+  .pol { font: 600 12px var(--mono); color: var(--blue-ink); background: var(--blue-wash); padding: 2px 7px; border-radius: 6px; margin-right: 6px; white-space: nowrap; }
+  .on-tag { font-size: 12px; font-weight: 600; color: var(--ok); white-space: nowrap; }
+  .off-tag { font-size: 12px; font-weight: 600; color: var(--ink-3); white-space: nowrap; }
+
+  /* ---- callouts */
+  .note, .warn { border-radius: 12px; padding: 13px 18px; margin: 18px 0; font-size: 15px; }
+  .note { background: var(--blue-wash); border: 1px solid rgba(56,132,252,.25); }
+  .warn { background: var(--amber-wash); border: 1px solid rgba(217,162,58,.35); }
+  .note b:first-child, .warn b:first-child { color: var(--blue-ink); }
+  .warn b:first-child { color: var(--amber); }
+  .note p, .warn p { margin: 4px 0 0; }
+
+  /* ---- steps */
+  ol.steps { list-style: none; padding: 0; margin: 20px 0; counter-reset: s; }
+  ol.steps > li { position: relative; padding: 0 0 18px 50px; margin: 0; counter-increment: s; max-width: none; }
+  ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: -1px; width: 32px; height: 32px; border-radius: 10px; background: var(--blue); color: #fff; font: 600 15px/32px var(--sans); text-align: center; }
+  ol.steps > li:not(:last-child)::after { content: ""; position: absolute; left: 15.5px; top: 36px; bottom: 4px; width: 1px; background: var(--line); }
+  ol.steps > li > b { display: block; font-size: 16px; margin-bottom: 2px; }
+  ol.steps > li > p { margin: 0; color: var(--ink-2); }
+
+  /* ---- code */
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; overflow-x: auto; font: 13.5px/1.6 var(--mono); margin: 14px 0; }
+  pre code { background: none; padding: 0; overflow-wrap: normal; }
+  pre .c { color: var(--ink-3); }
+
+  /* ---- dock mock */
+  .dockmock { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; background: #121212; border-radius: 22px; padding: 10px 14px; margin: 18px 0 8px; }
+  .dockmock span { font: 600 11.5px var(--sans); color: #f5f5f7; background: rgba(255,255,255,.08); border-radius: 9px; padding: 6px 9px; white-space: nowrap; }
+  .dockmock span.st { background: var(--blue); }
+  .dockmock span.opt { outline: 1px dashed rgba(255,255,255,.35); background: transparent; }
+  .dockmock i { width: 1px; height: 22px; background: rgba(255,255,255,.22); }
+  .caption { text-align: center; color: var(--ink-3); font-size: 13px; margin: 0 auto; }
+  .rings { display: flex; gap: 22px; flex-wrap: wrap; margin: 12px 0; }
+  .rings div { display: flex; align-items: center; gap: 9px; font-size: 14px; color: var(--ink-2); }
+  .rings svg { flex: none; }
+
+  /* ---- faq */
+  details.q { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin: 10px 0; }
+  details.q summary { cursor: pointer; padding: 14px 18px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+  details.q summary::-webkit-details-marker { display: none; }
+  details.q summary::after { content: "+"; color: var(--ink-3); font-weight: 400; font-size: 20px; line-height: 1; }
+  details.q[open] summary::after { content: "−"; }
+  details.q > div { padding: 0 18px 14px; color: var(--ink-2); }
+  details.q > div p { margin: 6px 0; }
+
+  footer { margin-top: 80px; padding-top: 26px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 13.5px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; }
+  footer img { height: 18px; width: auto; image-rendering: pixelated; vertical-align: middle; }
+
+  /* ---- responsive */
+  @media (max-width: 1080px) { .hero { grid-template-columns: 1fr; } .stage { max-width: 360px; } }
+  @media (max-width: 900px) {
+    .shell { grid-template-columns: 1fr; }
+    aside { position: sticky; top: 0; z-index: 5; height: auto; max-height: 100vh; padding: 10px 16px; border-right: 0; border-bottom: 1px solid var(--line); background: var(--bg); gap: 0; }
+    .top { display: flex; align-items: center; justify-content: space-between; }
+    .brand .mark { width: 32px; height: 32px; border-radius: 9px; } .brand .mark img { width: 20px; height: 20px; }
+    .btn.menu-btn { display: inline-flex; padding: 7px 14px; }
+    aside nav, .side-dl { display: none; }
+    aside.open nav { display: flex; padding: 12px 0 6px; }
+    aside.open .side-dl { display: block; padding-bottom: 8px; }
+    html { scroll-padding-top: 72px; }
+    main { padding: 28px 20px 90px; }
+    .hero h1 { font-size: 36px; }
+    .row { flex-direction: column; gap: 4px; }
+    .row > b, .row > .k { flex: none; }
+  }
+  @media (max-width: 440px) {
+    main { padding: 22px 16px 80px; }
+    .hero h1 { font-size: 31px; }
+    section > h2 { font-size: 25px; }
+    td, th { padding: 10px 12px; }
+    .card > h4 { padding: 16px 16px 6px; } .row { padding: 12px 16px; }
+    .btn { white-space: normal; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#conteudo">Pular para o conteúdo</a>
+<div class="shell">
+  <aside id="side">
+    <div class="top">
+      <a class="brand" href="#inicio"><span class="mark"><img src="assets/omega-symbol-small.svg" alt="" width="24" height="24" style="filter:brightness(0) invert(1)"></span><span><b>Omega-Win</b><span>Documentação</span></span></a>
+      <button class="btn menu-btn" id="menu" aria-expanded="false" aria-controls="nav">Seções</button>
+    </div>
+    <nav id="nav" aria-label="Seções da documentação">
+      <span class="grp">Começar</span>
+      <a href="#visao"><i>Ω</i>O que é</a>
+      <a href="#requisitos"><i>✓</i>Requisitos</a>
+      <a href="#instalar"><i>↓</i>Instalação</a>
+      <span class="grp">Componentes</span>
+      <a href="#dock"><i>▭</i>Dock</a>
+      <a href="#claude"><i>✻</i>Claude no dock</a>
+      <a href="#memoria"><i>▦</i>Motor de memória</a>
+      <a href="#console"><i>◆</i>Modo Console</a>
+      <a href="#gpu"><i>▶</i>Placa de vídeo</a>
+      <a href="#visual"><i>◐</i>Visual do Windows</a>
+      <a href="#rusty"><i>▤</i>Rusty Files</a>
+      <span class="grp">No dia a dia</span>
+      <a href="#painel"><i>⚙</i>Painel de personalização</a>
+      <a href="#atualizacoes"><i>↻</i>Atualizações</a>
+      <a href="#desinstalar"><i>×</i>Desinstalar</a>
+      <a href="#privacidade"><i>◉</i>Privacidade e segurança</a>
+      <span class="grp">Mais</span>
+      <a href="#dev"><i>{}</i>Para desenvolvedores</a>
+      <a href="#faq"><i>?</i>Perguntas frequentes</a>
+      <a href="#creditos"><i>♥</i>Créditos</a>
+    </nav>
+    <div class="side-dl"><a class="btn pri block" href="https://github.com/azdro-ui/omega-win/releases/latest/download/omega-setup.exe">↓ Baixar o instalador</a></div>
+  </aside>
+
+  <main id="conteudo">
+    <!-- ===================================================== HERO -->
+    <header class="hero" id="inicio">
+      <div>
+        <picture>
+          <source srcset="assets/omega-horizontal-on-dark.svg" media="(prefers-color-scheme: dark)">
+          <img class="logo" src="assets/omega-horizontal.svg" alt="Omega" width="135" height="30">
+        </picture>
+        <h1>Seu Windows, mais leve.</h1>
+        <p>O Omega-Win troca a barra de tarefas por um dock vivo, cuida da memória enquanto você usa o PC, prepara tudo para os seus jogos e dá ao Windows 11 um visual escuro e coeso, no azul do Omega. Quase tudo escrito em Rust, tudo rodando no seu computador.</p>
+        <div class="cta">
+          <a class="btn pri" href="https://github.com/azdro-ui/omega-win/releases/latest/download/omega-setup.exe">↓ Baixar omega-setup.exe <small>Windows 11</small></a>
+          <a class="btn" href="https://github.com/azdro-ui/omega-win">Código no GitHub</a>
+        </div>
+        <div class="meta"><span>Windows 11 · 64 bits</span><span>Um arquivo só</span><span>Um pedido de permissão</span><span>Atualiza sozinho</span><span>Tudo reversível</span></div>
+      </div>
+      <figure class="stage" style="margin:0">
+        <canvas id="cv" width="288" height="156" role="img" aria-label="Omeguinha, o mascote do Omega: um Ω azul de pixel com olhos. Clique para cutucá-lo."></canvas>
+        <figcaption class="bubble" role="status" aria-live="polite" id="say">Oi! Eu sou o Omeguinha.</figcaption>
+      </figure>
+    </header>
+
+    <!-- ===================================================== VISÃO -->
+    <section id="visao">
+      <h2>O que é o Omega-Win</h2>
+      <p class="lead">Um conjunto de personalização e desempenho para o Windows 11. Cada parte é opcional, roda sem janela em segundo plano e tem um caminho de volta.</p>
+      <p>Você instala com um único arquivo, <code>omega-setup.exe</code>. O instalador mostra os componentes, você marca os que quer e ele faz o resto. O Omeguinha, o mascote, conduz tudo. Depois disso, tudo se ajusta no <a href="#painel">painel de personalização</a>, sem reiniciar nada.</p>
+      <div class="grid">
+        <a class="tile" href="#dock"><b><i>▭</i>Dock</b><small>Uma pílula no lugar da barra de tarefas: apps, música, rede, som, baterias e o Claude trabalhando. Arraste qualquer item para mudar de lugar.</small></a>
+        <a class="tile" href="#memoria"><b><i>▦</i>Motor de memória</b><small>Comprime a memória dos apps parados e libera RAM para o que você está usando. Traz o painel de personalização.</small></a>
+        <a class="tile" href="#claude"><b><i>✻</i>Claude no dock</b><small>O mascote do Claude Code encena no dock o que o Claude está fazendo agora.</small><span class="tag gray">precisa do Claude Code</span></a>
+        <a class="tile" href="#rusty"><b><i>▤</i>Rusty Files</b><small>Um explorador de arquivos rápido, feito em Rust, baixado do GitHub oficial do projeto.</small></a>
+        <a class="tile" href="#gpu"><b><i>▶</i>Camada da placa de vídeo</b><small>Acompanha a GPU NVIDIA nos jogos e aplica ajustes com backup e reversão.</small><span class="tag">pede permissão do Windows</span></a>
+        <a class="tile" href="#console"><b><i>◆</i>Modo Console</b><small>Pausa serviços e apps de fundo enquanto você joga. Tudo volta ao sair do jogo.</small><span class="tag">pede permissão do Windows</span></a>
+        <a class="tile" href="#visual"><b><i>◐</i>Visual do Windows</b><small>Modo escuro no azul do Omega; Explorer, Iniciar e Notificações redesenhados; cantos, animações e menus.</small><span class="tag">pede permissão do Windows</span></a>
+      </div>
+      <h3>Por que ele é leve</h3>
+      <ul>
+        <li>Dock, motor de memória, camada da placa de vídeo e instalador são programas nativos em Rust, sem navegador embutido por trás. Parados, ficam perto de 0% de CPU e ocupam poucas dezenas de MB cada.</li>
+        <li>O dock desenha pelo compositor do próprio Windows. As animações em pixel art rodam a 12 quadros por segundo e só enquanto estão na tela.</li>
+        <li>Nada fica varrendo o sistema à toa: o dock acorda com eventos de janela, e o motor de memória lê os números do kernel sem abrir os processos.</li>
+      </ul>
+    </section>
+
+    <!-- ===================================================== REQUISITOS -->
+    <section id="requisitos">
+      <h2>Requisitos</h2>
+      <p class="lead">O mínimo é o Windows 11. O resto depende dos componentes que você escolher.</p>
+      <div class="card">
+        <div class="row"><b>Windows 11, 64 bits</b><div>Obrigatório. O instalador e o painel abrem numa janela de app do Microsoft Edge, que já vem com o Windows.</div></div>
+        <div class="row"><b>Internet na instalação</b><div>Só para o que é baixado das fontes oficiais: Windhawk e Nilesoft Shell (pelo <code>winget</code>, que também já vem no Windows 11) quando você escolhe o Visual do Windows, e o Rusty Files (pelo GitHub). Depois disso, a internet só é usada para <a href="#atualizacoes">procurar atualizações</a>.</div></div>
+        <div class="row"><b>Placa NVIDIA</b><div>Opcional. Só a <a href="#gpu">camada da placa de vídeo</a> precisa dela. Sem NVIDIA, o instalador mostra essa opção desativada, com o aviso “Nenhuma placa NVIDIA encontrada”.</div></div>
+        <div class="row"><b>Claude Code</b><div>Opcional. Só o <a href="#claude">Claude no dock</a> precisa dele. Sem a pasta <code>~/.claude</code>, a opção aparece desativada.</div></div>
+        <div class="row"><b>Permissão de administrador</b><div>Só para Visual do Windows, Modo Console e camada da placa de vídeo. Eles rodam juntos depois de <b>um único</b> pedido do Controle de Conta de Usuário (UAC). Dock, motor de memória, Claude no dock e Rusty Files não precisam de administrador.</div></div>
+      </div>
+    </section>
+
+    <!-- ===================================================== INSTALAR -->
+    <section id="instalar">
+      <h2>Instalação</h2>
+      <p class="lead">Um arquivo de cerca de 9 MB com tudo dentro. Leva menos de um minuto.</p>
+      <ol class="steps">
+        <li><b>Baixe o instalador</b><p>Pegue o <a href="https://github.com/azdro-ui/omega-win/releases/latest/download/omega-setup.exe"><code>omega-setup.exe</code></a> da página de <a href="https://github.com/azdro-ui/omega-win/releases/latest">versões (Releases)</a> do GitHub. O link sempre aponta para a versão mais recente.</p></li>
+        <li><b>Abra e conheça o Omeguinha</b><p>O instalador abre numa janela com a identidade do Omega. O Omeguinha cai no palco, se apresenta e reage a cada coisa que você faz. Clique nele para cutucá-lo.</p></li>
+        <li><b>Escolha os componentes</b><p>Todos os que funcionam no seu PC já vêm marcados. Desmarque o que não quiser. Os que precisam de administrador mostram a etiqueta “pede permissão do Windows”.</p></li>
+        <li><b>Autorize uma vez</b><p>Se você escolheu algum componente de administrador, o Windows pergunta uma única vez. O Omeguinha ergue um escudo enquanto espera a sua resposta.</p></li>
+        <li><b>Pronto</b><p>O Omeguinha comemora e o botão “Abrir a personalização” leva direto ao <a href="#painel">painel</a>. Se algo não der certo, ele mostra o que aconteceu e oferece “Tentar de novo” só para o que falhou.</p></li>
+      </ol>
+      <p>Durante a instalação, cada etapa tem uma cena: ele monta o dock, pisa num pente de RAM para comprimi-lo, chama o mascote do Claude, pega a pasta do Rusty Files, põe um headset para a placa de vídeo, congela uma janela para o Modo Console e pinta uma janela com o azul do Omega.</p>
+
+      <h3>Os componentes</h3>
+      <div class="card tablewrap">
+        <table>
+          <thead><tr><th>Componente</th><th>O que instala</th><th>Admin</th></tr></thead>
+          <tbody>
+            <tr><td><a href="#dock">Dock</a></td><td>O <code>omega-dock.exe</code>, que inicia com o Windows (tarefa “Omega-Win Dock”).</td><td>não</td></tr>
+            <tr><td><a href="#memoria">Motor de memória</a></td><td>O <code>omega-ram.exe</code>, que inicia com o Windows (tarefa “Omega-Win RAM”), com o painel ao vivo e o painel de personalização.</td><td>não</td></tr>
+            <tr><td><a href="#claude">Claude no dock</a></td><td>Hooks do Omega no <code>~/.claude/settings.json</code>, mesclados com os seus. Antes, uma cópia do arquivo vai para <code>settings.json.omega-bak</code>.</td><td>não</td></tr>
+            <tr><td><a href="#rusty">Rusty Files</a></td><td>O Rusty Files, baixado do release mais recente do projeto e instalado em silêncio, só para o seu usuário.</td><td>não</td></tr>
+            <tr><td><a href="#gpu">Camada da placa de vídeo</a></td><td>O <code>omega-gpu.exe</code> (tarefa “Omega-Win GPU”) e o PresentMon, que mede os quadros nos jogos.</td><td>sim</td></tr>
+            <tr><td><a href="#console">Modo Console</a></td><td>As tarefas “Omega-Win Console ON/OFF”, que pausam e religam serviços, e o atalho “Sair do Modo Console”.</td><td>sim</td></tr>
+            <tr><td><a href="#visual">Visual do Windows</a></td><td>Windhawk e Nilesoft Shell (pelo <code>winget</code>), os mods do Windhawk compilados na hora, o tema do menu de contexto e o modo escuro com o destaque azul.</td><td>sim</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>O que vem de fora, e de onde</h3>
+      <p>O instalador carrega dentro dele o dock, o motor de memória com os painéis, a camada da placa de vídeo, o Modo Console e os arquivos do visual. Só três ferramentas de terceiros são baixadas, sempre das fontes oficiais e com as licenças delas:</p>
+      <ul>
+        <li><b>Windhawk</b> e <b>Nilesoft Shell</b>, pelo <code>winget</code>, só se você escolher o Visual do Windows.</li>
+        <li><b>Rusty Files</b>, do release mais recente em <a href="https://github.com/gelenmedya/rustyfiles">github.com/gelenmedya/rustyfiles</a>.</li>
+      </ul>
+
+      <h3>Onde as coisas ficam</h3>
+      <div class="card">
+        <div class="row"><span class="k"><code>%USERPROFILE%\.omega\app</code></span><div>A cópia instalada do <code>omega-setup.exe</code>, os scripts de instalação e de reversão e os backups que o Visual do Windows tira antes de mudar qualquer coisa.</div></div>
+        <div class="row"><span class="k"><code>%USERPROFILE%\.omega</code></span><div>Suas preferências (<code>settings.json</code>, <code>dock-order.txt</code>), o que o Omega aprendeu e os dados do motor de memória (<code>ram\</code>), da placa de vídeo (<code>gpu\</code>) e do Claude no dock (<code>claude\</code>).</div></div>
+        <div class="row"><span class="k">Aplicativos instalados</span><div>O Omega-Win aparece em <b>Configurações → Aplicativos → Aplicativos instalados</b>, com o desinstalador.</div></div>
+      </div>
+      <div class="note"><b>Quer ver antes de instalar?</b><p>Rode <code>omega-setup.exe --demo</code> no terminal: é a experiência inteira, com uma etiqueta “modo de ensaio”, e nada é instalado.</p></div>
+    </section>
+
+    <!-- ===================================================== DOCK -->
+    <section id="dock">
+      <h2>Dock</h2>
+      <p class="lead">Uma pílula escura que fica no lugar da barra de tarefas. Ela tem desfoque real por trás, cresce sob o cursor, sai do caminho quando você precisa da tela e volta quando você a chama.</p>
+      <div class="dockmock" aria-hidden="true"><span class="st">Iniciar</span><span>apps</span><i></i><span class="opt">música</span><i></i><span>Claude</span><span>baterias</span><span>^</span><span>rede</span><span>som</span><span>brilho</span><span>unidades</span><span>captura</span><span>relógio</span><span>Lixeira</span><span>área de trabalho</span></div>
+      <p class="caption">A ordem padrão. A música só aparece enquanto algo toca, e cada item pode ser desligado no painel.</p>
+
+      <h3>Movimento</h3>
+      <ul>
+        <li>Os ícones crescem sob o cursor com uma curva suave, e os vizinhos abrem espaço. A borda de cima da pílula incha levemente onde o cursor está.</li>
+        <li>Tudo se move com física de mola, como no iOS. Mudar de ideia no meio de uma animação não dá tranco: a mola guarda a posição e a velocidade.</li>
+        <li>Só a pílula e os ícones ampliados reagem ao mouse. A parte transparente em volta deixa o clique passar para o que está atrás.</li>
+      </ul>
+
+      <h3>Apps</h3>
+      <ul>
+        <li>Mostra os apps fixados e os abertos, com o indicador de janela aberta embaixo.</li>
+        <li>Clique abre o app ou traz a janela dele. Cliques repetidos alternam entre as janelas do mesmo app, e a roda do mouse sobre o ícone também.</li>
+        <li><kbd>Shift</kbd> + clique abre uma janela nova. <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + clique abre como administrador.</li>
+        <li>O botão direito abre o menu do app, com as listas de atalhos (jump lists).</li>
+        <li>Parar o cursor sobre um app aberto mostra as prévias das janelas, com um X para fechar cada uma.</li>
+        <li><b>Contadores</b>: o número de mensagens não lidas aparece no canto do ícone, ou um ponto para “mensagem nova”. Eles vêm das notificações de contador do Windows, que os apps da Microsoft Store usam (WhatsApp, Teams, Outlook, Xbox). Os ícones sobrepostos de apps comuns, como o Discord, não chegam ao dock.</li>
+        <li><kbd>Win</kbd> + <kbd>1</kbd> a <kbd>9</kbd> abre o app na posição correspondente. Fica desligado durante jogos.</li>
+      </ul>
+
+      <h3>Os outros itens</h3>
+      <div class="card">
+        <div class="row"><b>Iniciar</b><div>O logo do Windows, pintado no azul do Omega. Clique abre o menu Iniciar. O botão direito traz “Personalizar o Omega…” e “Restaurar a ordem da barra”.</div></div>
+        <div class="row"><b>Música tocando</b><div>A capa do álbum do que está tocando. Clique traz o app que está tocando.</div></div>
+        <div class="row"><b>Ícones ocultos (^)</b><div>Os ícones da bandeja dos apps em segundo plano, num painel acima da pílula.</div></div>
+        <div class="row"><b>Rede, som, brilho</b><div>O estado de cada um. O som tem um painel com as saídas de áudio.</div></div>
+        <div class="row"><b>Unidades</b><div>Pen drives e discos conectados.</div></div>
+        <div class="row"><b>Ferramenta de Captura</b><div>Abre a captura de tela do Windows.</div></div>
+        <div class="row"><b>Relógio</b><div>Hora e data. Clique abre as notificações.</div></div>
+        <div class="row"><b>Lixeira</b><div>Clique abre. O botão direito esvazia (o Windows pede confirmação). Arquivos soltos sobre ela vão para a Lixeira.</div></div>
+        <div class="row"><b>Área de trabalho</b><div>Mostra a área de trabalho.</div></div>
+      </div>
+
+      <h3>Esconder e revelar</h3>
+      <ul>
+        <li>Com uma janela maximizada, o dock sai do caminho e o app usa a tela inteira. Isso pode ser desligado no painel. Em tela cheia e em jogos, ele sempre se esconde.</li>
+        <li>Uma janela comum que encosta na faixa do dock também o esconde, como no macOS.</li>
+        <li>Para trazer o dock de volta, encoste o cursor na <b>última linha de pixels da tela</b>, na parte central. A largura dessa área é ajustável no painel. Enquanto o dock desliza para se esconder, passar o mouse perto não o chama de volta.</li>
+        <li>Com um jogo ou um app em tela cheia na frente, nenhuma borda revela o dock. Use <kbd>Alt</kbd> + <kbd>Tab</kbd>.</li>
+      </ul>
+
+      <h3>Arrastar para reordenar</h3>
+      <p>Qualquer item muda de lugar: Iniciar, apps, relógio, baterias, separadores e o próprio Claude. Mova o cursor com o botão apertado, ou só segure por um instante. O item sobe e cresce, segue o mouse, e os outros deslizam em mola para abrir espaço. Ao soltar, tudo pousa no lugar novo.</p>
+      <ul>
+        <li>A ordem fica salva em <code>%USERPROFILE%\.omega\dock-order.txt</code>.</li>
+        <li>Itens novos entram logo depois do item que vinha antes deles na ordem padrão. Separadores que sobram nas pontas, ou dois seguidos, somem sozinhos.</li>
+        <li>Mover apps fixados também muda a ordem dos fixados no Windows.</li>
+        <li>Para voltar ao padrão: botão direito no Iniciar → <b>Restaurar a ordem da barra</b>.</li>
+      </ul>
+
+      <h3>Baterias</h3>
+      <p>Anéis com a carga dos seus fones, mouses, teclados e controles, sem número: a porcentagem aparece no rótulo ao passar o mouse.</p>
+      <div class="rings" aria-hidden="true">
+        <div><svg width="26" height="26" viewBox="0 0 26 26"><circle cx="13" cy="13" r="10" fill="none" stroke="var(--line)" stroke-width="4"/><circle cx="13" cy="13" r="10" fill="none" stroke="#3884fc" stroke-width="4" stroke-dasharray="50 63" transform="rotate(-90 13 13)"/></svg>acima de 50%</div>
+        <div><svg width="26" height="26" viewBox="0 0 26 26"><circle cx="13" cy="13" r="10" fill="none" stroke="var(--line)" stroke-width="4"/><circle cx="13" cy="13" r="10" fill="none" stroke="#f39a1e" stroke-width="4" stroke-dasharray="24 63" transform="rotate(-90 13 13)"/></svg>de 21% a 50%</div>
+        <div><svg width="26" height="26" viewBox="0 0 26 26"><circle cx="13" cy="13" r="10" fill="none" stroke="var(--line)" stroke-width="4"/><circle cx="13" cy="13" r="10" fill="none" stroke="#e5483a" stroke-width="4" stroke-dasharray="10 63" transform="rotate(-90 13 13)"/></svg>bateria baixa</div>
+      </div>
+      <ul>
+        <li>Um raio dentro do anel indica que o dispositivo está carregando. Um mouse dormindo mostra a última leitura, esmaecida.</li>
+        <li>O vermelho começa em 20% por padrão. O nível, quantos anéis aparecem (os demais ficam num “+N”) e um nome para cada dispositivo se ajustam no painel. Ao cruzar o nível, chega uma notificação.</li>
+        <li>Fontes: dispositivos Bluetooth (clássico e BLE) que informam a bateria ao Windows, e receptores 2.4G Compx (VID 25A7), usados por alguns mouses sem fio. Logitech, Razer e Corsair ainda não são lidos.</li>
+        <li>A leitura acontece a cada 30 s e logo depois que um dispositivo conecta, nunca com um jogo ou tela cheia na frente.</li>
+      </ul>
+
+      <h3>Pílula do Modo Omega</h3>
+      <p>Quando um jogo vem para a frente, uma pílula em pixel art aparece por uns 5 segundos no canto superior direito: o Omeguinha cai, ganha um headset, “MODO OMEGA” pula letra a letra, e ele pisa num pente de RAM até os chips se apertarem e aparecer um ✓. Ela não aparece para vídeo em tela cheia, nem de novo num <kbd>Alt</kbd> + <kbd>Tab</kbd> dentro de 2 minutos. Não recebe foco nem cliques. Liga e desliga no painel, que também tem um botão para tocá-la sem jogo.</p>
+
+      <h3>Modo desempenho</h3>
+      <p>Com um jogo na frente, o Windows desliga as animações de janelas, menus e pastas e a transparência. Tudo volta logo depois de sair do jogo. Os valores originais ficam salvos, então voltam mesmo se o dock for fechado no meio. Cada parte tem a sua chave no painel, em Jogos e desempenho.</p>
+
+      <h3>Som e avisos</h3>
+      <ul>
+        <li><b>Saída de som por app</b>: o Omega aprende a saída de áudio que você escolhe para cada app (depois de 3 vezes, com pelo menos 80% de certeza) e passa a trocar sozinho quando o app vem para a frente. Você vê e apaga o que ele aprendeu no painel.</li>
+        <li><b>Notificações do Windows</b>: bateria baixa de periféricos e os avisos do motor de memória e da placa de vídeo. O mesmo aviso aparece no máximo uma vez a cada 10 minutos.</li>
+      </ul>
+    </section>
+
+    <!-- ===================================================== CLAUDE -->
+    <section id="claude">
+      <h2>Claude no dock</h2>
+      <p class="lead">Se você usa o Claude Code, o mascote dele, o bichinho em blocos do terminal, mora no dock e encena o que o Claude está fazendo, em pixel art.</p>
+      <div class="card tablewrap">
+        <table>
+          <thead><tr><th>Quando o Claude está…</th><th>O mascote</th></tr></thead>
+          <tbody>
+            <tr><td>Lendo</td><td>Põe os óculos de leitura, tira uma folha do bolso e varre as linhas com os olhos. A página vira.</td></tr>
+            <tr><td>Editando</td><td>Puxa o notebook e digita. Linhas de código aparecem e o cursor corre.</td></tr>
+            <tr><td>Executando</td><td>Um terminal com <code>&gt;</code> e uma barra de progresso.</td></tr>
+            <tr><td>Pesquisando</td><td>Um globo girando na tela.</td></tr>
+            <tr><td>Procurando</td><td>Uma lupa varrendo a cena, e um “!”.</td></tr>
+            <tr><td>Pensando</td><td>Olha para cima; os pontinhos sobem e o balão aparece com ✻.</td></tr>
+            <tr><td>Planejando</td><td>Uma prancheta com itens sendo marcados.</td></tr>
+            <tr><td>Delegando</td><td>Ajudantes em miniatura saem trotando.</td></tr>
+            <tr><td>Aguardando você</td><td>Um “?” em âmbar sobre a cabeça e um aceno. O ícone quica uma vez.</td></tr>
+            <tr><td>Pronto</td><td>A prancheta com tudo marcado. Some sozinho em 3 minutos, ou quando você manda a próxima mensagem.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Ele também encena o resto da vida de uma sessão: Olá (sessão nova), Descansando (cochila depois de 1 minuto parado), Até logo (acena e sai andando quando o Claude fecha), Sem créditos, Limite atingido, Sem login, Sobrecarregado, Erro, Ops (uma ferramenta falhou), Compactando e Interrompido.</p>
+      <ul>
+        <li>Ao lado do mascote fica o status, com o mesmo brilho do “Thinking…” do terminal, e embaixo o arquivo ou a descrição do comando.</li>
+        <li>Clicar traz a janela do Claude.</li>
+        <li>Como funciona: hooks do Claude Code chamam <code>omega-dock.exe --claude-hook</code>, que grava uma linha por sessão em <code>%USERPROFILE%\.omega\claude\</code>. O dock vigia essa pasta por notificação de mudança, sem ficar consultando. Uma sessão sem novidade há 30 minutos expira.</li>
+        <li>Na desinstalação, só os hooks do Omega são removidos. O resto do seu <code>settings.json</code> fica como estava.</li>
+      </ul>
+      <p class="muted">O mascote do Claude Code é da Anthropic. O Omega-Win é um projeto independente, sem vínculo com a Anthropic.</p>
+    </section>
+
+    <!-- ===================================================== MEMÓRIA -->
+    <section id="memoria">
+      <h2>Motor de memória</h2>
+      <p class="lead">Um programa pequeno, em prioridade abaixo do normal, que observa a memória o tempo todo e a reorganiza para quem está sendo usado. Ele nunca fecha apps.</p>
+      <h3>O que ele observa</h3>
+      <ul>
+        <li>A cada 2 segundos: memória livre, em espera, modificada e em uso, o depósito comprimido do Windows, a memória comprometida, as faltas de página, o arquivo de paginação e o app em foco.</li>
+        <li>A cada 10 segundos agrupa e classifica os processos (jogo, app pesado, navegador, comunicação, desenvolvimento, app, sistema) <b>sem abrir nenhum</b>. Sistema e anti-cheat nunca são alvo.</li>
+        <li>Calcula um índice de pressão de 0 a 100 e uma previsão de quanta memória vai estar disponível em 60 segundos.</li>
+      </ul>
+
+      <h3>As políticas</h3>
+      <p>Cada política tem a sua chave no painel, e cada ação fica registrada. As seis primeiras vêm ligadas; a P7 é experimental e vem desligada.</p>
+      <div class="card tablewrap">
+        <table>
+          <thead><tr><th>Política</th><th>O que faz</th><th>Padrão</th></tr></thead>
+          <tbody>
+            <tr><td><span class="pol">P1</span>Pré-compressão</td><td>Quando um jogo ou app pesado vem para a frente, ou quando a previsão aponta falta de memória, comprime os apps de fundo ociosos há 15 minutos ou mais. Também age antes, quando começa a abrir um app pesado que já usou mais memória do que a livre. Acompanha cada aba do navegador e aprende quais abas puxam tudo de volta, para deixá-las em paz. Nunca toca em voz e música, ferramentas de desenvolvimento, anti-cheat ou antivírus.</td><td><span class="on-tag">ligada</span></td></tr>
+            <tr><td><span class="pol">P2</span>Prioridade de memória</td><td>Enquanto você joga, os apps de fundo vão para prioridade de memória baixa, e o Windows descarta primeiro o cache deles. Tudo volta quando o jogo sai de foco.</td><td><span class="on-tag">ligada</span></td></tr>
+            <tr><td><span class="pol">P3</span>Alertas</td><td>Avisa quando a memória comprometida chega perto do limite (para você salvar o trabalho), quando o arquivo de paginação está desligado ou sem espaço para crescer, quando um app vaza memória de forma constante por horas e quando a memória de vídeo transborda para a RAM num jogo.</td><td><span class="on-tag">ligada</span></td></tr>
+            <tr><td><span class="pol">P4</span>Reidratação</td><td>Quando o jogo fecha, devolve à RAM, em segundo plano, exatamente as páginas que cada app tinha antes de ser comprimido. Voltar a eles fica instantâneo.</td><td><span class="on-tag">ligada</span></td></tr>
+            <tr><td><span class="pol">P5</span>Modo Console</td><td>Congela os apps de fundo escolhidos enquanto um jogo está na frente. Veja <a href="#console">Modo Console</a>.</td><td><span class="on-tag">ligada</span></td></tr>
+            <tr><td><span class="pol">P6</span>Compressão contínua</td><td>Comprime aos poucos, ao longo do dia, a memória fria de processos ociosos, e aprende por app quanto volta: quem puxa muito de volta é comprimido menos vezes, ou fica de fora por 2 horas. Só age com pouca memória disponível, nunca durante jogos, com a CPU ocupada ou com o disco paginando.</td><td><span class="on-tag">ligada</span></td></tr>
+            <tr><td><span class="pol">P7</span>Teto de memória</td><td>Em vez de esvaziar um app ocioso, limita a memória física dele a uma fração (30% por padrão). O próprio Windows escolhe o que sai, então o que o app usa de verdade fica. O teto é solto na hora em que o app volta para a frente ou volta a trabalhar.</td><td><span class="off-tag">desligada</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Os tempos de ociosidade da P1 e da P6, e a fração e o mínimo do teto da P7, se ajustam no painel. Lá também fica a lista de <b>apps protegidos</b>, que nenhuma política toca.</p>
+
+      <h3>Perito de travadas e cérebro</h3>
+      <ul>
+        <li><b>Perito</b>: em cada sessão de jogo, mede os quadros com o PresentMon e o sistema várias vezes por segundo. Quando um quadro trava, aponta o que disparou no mesmo instante: leitura de disco (e em qual disco), driver, outro programa ou o próprio jogo. No fim, grava um resumo com FPS médio, 1% low e 0,1% low, e quais políticas estavam ligadas.</li>
+        <li><b>Cérebro</b>: guarda uma memória por jogo. Um programa seu que causou 3 ou mais travadas numa sessão é contido nas próximas sessões daquele jogo (prioridade de CPU mais baixa e modo de eficiência) e liberado quando o jogo fecha. Se depois de duas sessões as travadas dele não caíram, o cérebro desfaz e não insiste mais. Sistema, anti-cheat, antivírus e apps de voz e música nunca são contidos.</li>
+        <li><b>Consultor de hardware</b>: <code>omega-ram.exe --hardware</code> só lê, não muda nada. Olha CPU, módulos de RAM, placa de vídeo, discos, plano de energia e onde estão os jogos, e sugere melhorias com a evidência de cada uma.</li>
+      </ul>
+
+      <h3>Recuperação</h3>
+      <p>Tudo o que o motor muda de forma temporária (prioridade rebaixada, app congelado, teto, contenção) é anotado num diário com o processo e o horário de início, então um número de processo reaproveitado nunca é tocado. Se o motor for encerrado à força, a tarefa o traz de volta em até 2 minutos e ele desfaz o que ficou pendente. <code>omega-ram.exe --restore</code> desfaz manualmente.</p>
+
+      <h3>Os dois painéis</h3>
+      <div class="card">
+        <div class="row"><b>Painel ao vivo</b><div><a href="http://127.0.0.1:47820/">http://127.0.0.1:47820/</a>: pressão, compressão, ações e sessões de jogo, em tempo real.</div></div>
+        <div class="row"><b>Personalização</b><div><a href="http://127.0.0.1:47820/settings">http://127.0.0.1:47820/settings</a>: veja <a href="#painel">o painel de personalização</a>.</div></div>
+      </div>
+      <p class="muted">Os dois só existem no seu computador e só abrem com o motor de memória rodando.</p>
+    </section>
+
+    <!-- ===================================================== CONSOLE -->
+    <section id="console">
+      <h2>Modo Console</h2>
+      <p class="lead">Com um jogo na frente, o PC vira um console: os apps de fundo escolhidos congelam e liberam a memória, e serviços que costumam causar travadas ficam pausados.</p>
+      <h3>Como funciona</h3>
+      <ul>
+        <li>Depois que o jogo fica na frente por alguns segundos (10 por padrão, para ele carregar), o Omega <b>congela</b> os apps de fundo aprovados e comprime a memória deles. Congelado, um app não consegue puxar as páginas de volta.</li>
+        <li>Pede à tarefa “Omega-Win Console ON” que pause serviços vistos causando travadas: o indexador de pesquisa, a telemetria, o spooler de impressão e os atualizadores da Adobe. O Windows Update só é pausado se nenhuma atualização estiver instalando.</li>
+        <li>Num <kbd>Alt</kbd> + <kbd>Tab</kbd>, tudo descongela na hora, porque uma janela congelada pareceria travada. Ao voltar ao jogo, recongela.</li>
+        <li>Ao fechar o jogo, os apps descongelam, os serviços voltam e a P4 devolve a memória deles.</li>
+      </ul>
+      <p><b>O que pode ser congelado</b>, por padrão: navegadores, o Claude, apps da Adobe em segundo plano, OneDrive e Google Drive, e o launcher da Epic (só quando o jogo não é da Epic). No painel você tira itens dessa lista e adiciona outros. <b>Nunca</b> são congelados: apps de voz e música, anti-cheat, o Explorer, o próprio Omega e os apps da Store, que o Windows já suspende.</p>
+      <h3>Saída segura, em três camadas</h3>
+      <ol>
+        <li><b>Nada permanente muda.</b> Os serviços são parados, nunca reconfigurados. Reiniciar o PC resolve tudo.</li>
+        <li><b>Saída de emergência</b>: <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>End</kbd>, ou o atalho <b>“Sair do Modo Console”</b> no menu Iniciar e na área de trabalho. O atalho é tratado pelo Explorer, não pelo motor, então funciona mesmo se o motor estiver com problema. Ele descongela tudo, religa os serviços e segura o Modo Console até o jogo fechar.</li>
+        <li><b>Depois de uma queda</b>: o diário de apps congelados é retomado na próxima vez que o motor inicia.</li>
+      </ol>
+      <p>O painel também tem o botão <b>Descongelar tudo agora</b>.</p>
+    </section>
+
+    <!-- ===================================================== GPU -->
+    <section id="gpu">
+      <h2>Camada da placa de vídeo</h2>
+      <p class="lead">Para placas NVIDIA. Um programa que trabalha ao lado do driver, só por interfaces oficiais: NVML para ler a telemetria e NVAPI DRS para o banco de perfis do driver. Ele não toca nos arquivos do driver e nunca mexe em clocks ou tensão.</p>
+      <h3>O que ele faz</h3>
+      <ul>
+        <li><b>Vigia de driver</b>: quando o driver é atualizado, registra, avisa que o cache de shaders foi zerado, confere de novo cada ajuste gerenciado e faz um backup. Se algo não validar, as regras ficam suspensas.</li>
+        <li><b>Telemetria por sessão de jogo</b>: clock, energia, temperatura, uso, pico de memória de vídeo e o link PCIe. Avisa quando a memória de vídeo passa de 95% ou quando a placa bate no limite de energia ou de temperatura.</li>
+        <li><b>Guardião</b>: vigia reinícios do driver e quedas de jogos. As mudanças que a camada fez no driver ficam num diário com o backup anterior e são desfeitas sozinhas se algo quebrar.</li>
+      </ul>
+      <h3>As regras</h3>
+      <div class="card">
+        <div class="row"><b>Encerrar o GameBarPresenceWriter</b><div>Com um jogo em foco, encerra esse processo da Xbox Game Bar, que pode causar engasgos periódicos. Ligada por padrão.</div></div>
+        <div class="row"><b>Sincronização com G-Sync / VRR</b><div>Só quando o driver confirma que a taxa variável (VRR) é possível num jogo, aplica no perfil global o arranjo sem rasgo e sem fila: V-Sync forçado no driver e limite de FPS em 3 abaixo da frequência do monitor. Os valores anteriores ficam guardados, e a regra se desfaz sozinha se o VRR sumir ou se o guardião detectar uma falha. Ligada por padrão.</div></div>
+      </div>
+      <p>As duas regras ligam e desligam no painel, em Jogos e desempenho. Os dados e os backups ficam em <code>%USERPROFILE%\.omega\gpu</code>; o primeiro backup, de antes de tudo, nunca é apagado.</p>
+      <pre><code>omega-gpu.exe --status                 <span class="c"># o estado agora</span>
+omega-gpu.exe --backup                 <span class="c"># um backup do banco de perfis do driver</span>
+omega-gpu.exe --restore [arquivo]      <span class="c"># volta a um backup (administrador)</span>
+omega-gpu.exe --rule gamebar-presence off</code></pre>
+      <p class="muted">Como o programa não tem janela de console, para ver a saída no PowerShell acrescente <code>| Out-Host</code> ao comando.</p>
+    </section>
+
+    <!-- ===================================================== VISUAL -->
+    <section id="visual">
+      <h2>Visual do Windows</h2>
+      <p class="lead">Um Windows escuro e coeso: modo escuro, destaque azul, Explorer, Iniciar, Notificações e Configurações redesenhados, cantos mais redondos, animações suaves e menus de contexto novos.</p>
+      <h3>O sistema</h3>
+      <ul>
+        <li>Modo escuro, transparência e a cor de destaque azul do Omega, com a paleta completa que o Windows usa.</li>
+        <li>O tema do Omega para os menus de contexto, pelo <b>Nilesoft Shell</b>.</li>
+        <li>Antes de mudar qualquer valor, o Omega exporta os originais para os backups em <code>%USERPROFILE%\.omega\app</code>. Na desinstalação, só os valores que ele escreveu voltam ao que eram; o que você mudou depois (papel de parede, opções do Explorer) fica.</li>
+        <li>O Explorer reinicia uma vez durante a instalação, para aplicar tudo.</li>
+      </ul>
+      <h3>Os mods do Windhawk</h3>
+      <p>O <b>Windhawk</b> aplica pequenos mods, de código aberto, ao próprio Windows. O instalador compila os mods a partir do código-fonte oficial do repositório <a href="https://github.com/ramensoftware/windhawk-mods">windhawk-mods</a>, com as configurações do Omega. Eles aparecem normalmente no app do Windhawk.</p>
+      <div class="card tablewrap">
+        <table>
+          <thead><tr><th>Mod</th><th>No Omega</th></tr></thead>
+          <tbody>
+            <tr><td>Windows 11 Taskbar Styler<span class="muted">m417z</span></td><td>Esconde a barra de tarefas nativa e a bandeja, deixando o lugar para o dock. A base do layout é o tema DockLike.</td></tr>
+            <tr><td>Taskbar height and icon size<span class="muted">m417z</span></td><td>Altura e tamanho dos ícones da barra.</td></tr>
+            <tr><td>Taskbar auto-hide when maximized<span class="muted">m417z</span></td><td>Esconde a barra quando há uma janela maximizada no monitor.</td></tr>
+            <tr><td>Taskbar auto-hide speed<span class="muted">m417z</span></td><td>A barra sobe com uma curva forte de desaceleração, sincronizada com o monitor.</td></tr>
+            <tr><td>Taskbar Dock Animation Plus<span class="muted">incconutwo</span></td><td>O ícone sob o cursor cresce um pouco, sem a caixinha de destaque.</td></tr>
+            <tr><td>Windows 11 File Explorer Styler<span class="muted">m417z</span></td><td>Explorer com abas em pílula, barra de navegação flutuante e busca e endereço em placas. Baseado no tema Float.</td></tr>
+            <tr><td>File Explorer WinUI-Like Content Animation<span class="muted">crazyboyybs</span></td><td>No Explorer, o conteúdo desliza ao navegar e os itens surgem escalonados. Pausa no modo desempenho.</td></tr>
+            <tr><td>Smooth Scroll for Win32<span class="muted">crazyboyybs</span></td><td>Rolagem suave com mola na lista de arquivos. Com um ajuste local: a árvore de pastas mantém a rolagem nativa.</td></tr>
+            <tr><td>Nilesoft Shell Animator<span class="muted">Lockframe</span></td><td>Menus de contexto abrem com um fade curto e um deslize. Com um ajuste local: respeita o modo desempenho.</td></tr>
+            <tr><td>Windows 11 Start Menu Styler<span class="muted">m417z</span></td><td>Menu Iniciar com o tema TintedGlass.</td></tr>
+            <tr><td>Windows 11 Notification Center Styler<span class="muted">m417z</span></td><td>Central de Notificações com o tema TintedGlass.</td></tr>
+            <tr><td>Windows 11 Settings Styler<span class="muted">m417z</span></td><td>Configurações em preto, com a cor de destaque.</td></tr>
+            <tr><td>Custom Window Corner Radius<span class="muted">m417z</span></td><td>Cantos de janela de 16 px (o padrão do Windows é 8).</td></tr>
+            <tr><td>Window Border Customizer<span class="muted">Lockframe</span></td><td>Tira o contorno claro em volta das janelas.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note"><b>Sobre o dwm.exe</b><p>Os dois mods de janela (cantos e contorno) precisam que o Windhawk injete código no <code>dwm.exe</code>, o compositor do Windows. O instalador liga essa inclusão no Windhawk e o desinstalador a desliga.</p></div>
+    </section>
+
+    <!-- ===================================================== RUSTY -->
+    <section id="rusty">
+      <h2>Rusty Files</h2>
+      <p class="lead">Um explorador de arquivos rápido, feito em Rust, de um projeto independente.</p>
+      <p>O instalador baixa o release mais recente de <a href="https://github.com/gelenmedya/rustyfiles">github.com/gelenmedya/rustyfiles</a> e o instala em silêncio, só para o seu usuário, sem pedir administrador. Se ele já estiver instalado, nada é baixado. O Rusty Files tem as próprias atualizações e a própria licença, e só é removido na desinstalação se você marcar “Remover também as ferramentas”.</p>
+    </section>
+
+    <!-- ===================================================== PAINEL -->
+    <section id="painel">
+      <h2>Painel de personalização</h2>
+      <p class="lead">Tudo o que o Omega faz, ajustável num lugar só. As mudanças salvam sozinhas e valem na hora, sem reiniciar.</p>
+      <p><b>Para abrir</b>: botão direito no Iniciar do dock → <b>Personalizar o Omega…</b>. Ele abre numa janela de app do Edge, em <code>http://127.0.0.1:47820/settings</code>. O painel é servido pelo motor de memória, então precisa dele instalado.</p>
+      <div class="card">
+        <div class="row"><b>Dock</b><div>Liga e desliga cada item da pílula (Lixeira, música, ícones ocultos, rede, som, brilho, unidades, Captura, relógio, baterias, Claude, área de trabalho). Ampliação dos ícones, esconder sobre janelas maximizadas, largura da borda que revela, prévias das janelas e o tempo até elas, contadores de notificação e <kbd>Win</kbd> + <kbd>1</kbd>…<kbd>9</kbd>. A pílula do Modo Omega, com um botão para tocá-la.</div></div>
+        <div class="row"><b>Baterias</b><div>Quantos anéis aparecem, o nível de bateria baixa e um nome para cada dispositivo.</div></div>
+        <div class="row"><b>Memória</b><div>Os apps protegidos, escolhidos entre os abertos ou pelo nome (os que o Omega já protege aparecem com cadeado). As políticas P1 a P7, e os ajustes de tempo ocioso e do teto de memória.</div></div>
+        <div class="row"><b>Modo Console</b><div>Ligar e desligar, o tempo de espera antes de congelar, a lista do que pode ser congelado e o botão Descongelar tudo.</div></div>
+        <div class="row"><b>Jogos e desempenho</b><div>Pastas e programas que são jogos (Steam, Epic, Riot, Xbox, GOG, Ubisoft, EA e qualquer pasta “Games” já contam), programas que não são, o modo desempenho com animações e transparência separadas e as regras da placa de vídeo.</div></div>
+        <div class="row"><b>Áudio</b><div>A troca automática da saída de som, com a lista do que ela aprendeu e um botão para esquecer cada item.</div></div>
+        <div class="row"><b>Notificações</b><div>Avisos do motor de memória e da placa de vídeo; bateria baixa dos periféricos.</div></div>
+        <div class="row"><b>Sobre e restaurar</b><div>O painel ao vivo, as atualizações automáticas (chave “Atualizar automaticamente” e botão “Verificar agora”), Restaurar os padrões e Desinstalar.</div></div>
+      </div>
+      <p>As escolhas ficam em <code>%USERPROFILE%\.omega\settings.json</code>, lido pelo dock, pelo motor de memória e pela camada da placa de vídeo, que releem o arquivo quando ele muda.</p>
+    </section>
+
+    <!-- ===================================================== ATUALIZAÇÕES -->
+    <section id="atualizacoes">
+      <h2>Atualizações automáticas</h2>
+      <p class="lead">O Omega se mantém atualizado sozinho, sem você precisar baixar o instalador de novo.</p>
+      <ol class="steps">
+        <li><b>Procura</b><p>O motor de memória consulta as versões publicadas em <a href="https://github.com/azdro-ui/omega-win/releases">github.com/azdro-ui/omega-win/releases</a> quando inicia e depois a cada 6 horas.</p></li>
+        <li><b>Avisa e baixa</b><p>Se existe uma versão mais nova, ele mostra uma notificação do Windows e baixa o <code>omega-setup.exe</code> novo.</p></li>
+        <li><b>Atualiza em silêncio</b><p>O instalador roda no modo de atualização (<code>omega-setup.exe --update</code>), sem janela, e reinstala os componentes que você já tem. As partes de administrador só são reinstaladas, com um pedido de permissão, quando elas realmente mudaram.</p></li>
+        <li><b>Confirma</b><p>Uma notificação avisa a versão nova.</p></li>
+      </ol>
+      <p>Para desligar, ou para procurar agora: painel → <b>Sobre e restaurar</b> → chave <b>Atualizar automaticamente</b> e botão <b>Verificar agora</b>.</p>
+      <div class="note"><b>De onde vêm as versões</b><p>Cada envio para o ramo <code>main</code> do repositório gera uma versão automaticamente, pelo GitHub Actions, numerada <code>1.0.&lt;número do build&gt;</code>. Envios que só mudam a documentação (<code>docs/</code> ou arquivos <code>.md</code>) não publicam versão.</p></div>
+    </section>
+
+    <!-- ===================================================== DESINSTALAR -->
+    <section id="desinstalar">
+      <h2>Desinstalar</h2>
+      <p class="lead">O dock sai, a barra de tarefas do Windows volta, e a memória, a placa de vídeo e o visual voltam ao que eram antes do Omega.</p>
+      <p>Há dois caminhos, que abrem a mesma janela, com o Omeguinha se despedindo:</p>
+      <ul>
+        <li><b>Configurações → Aplicativos → Aplicativos instalados → Omega-Win → Desinstalar</b>.</li>
+        <li>No painel: <b>Sobre e restaurar → Desinstalar…</b></li>
+      </ul>
+      <h3>As duas opções</h3>
+      <div class="card">
+        <div class="row"><b>Remover também as ferramentas</b><div>Desinstala o Windhawk, o Nilesoft Shell e o Rusty Files, que vieram com o Omega. Desmarcado, eles ficam.</div></div>
+        <div class="row"><b>Apagar minhas preferências</b><div>Apaga <code>~/.omega</code>: configurações, ordem do dock e os históricos da memória e dos jogos. Desmarcado, eles ficam guardados caso você volte.</div></div>
+      </div>
+      <h3>O que é desfeito</h3>
+      <ul>
+        <li>Os hooks do Omega saem do <code>~/.claude/settings.json</code> (os seus ficam).</li>
+        <li>Um script elevado, com um único pedido de permissão, desfaz o resto: o dock e a tarefa dele, o motor de memória (as prioridades voltam, os apps congelados descongelam e os tetos são soltos), a camada da placa de vídeo, as tarefas e os atalhos do Modo Console, os mods do Windhawk e a inclusão do <code>dwm.exe</code>, o tema dos menus e os valores de registro que o Omega mudou, restaurados dos backups. O Explorer reinicia.</li>
+        <li>Por fim, a pasta <code>%USERPROFILE%\.omega\app</code> e a entrada em Aplicativos instalados são apagadas. Se a reversão falhar, a pasta fica, com os backups, e você pode tentar de novo.</li>
+      </ul>
+    </section>
+
+    <!-- ===================================================== PRIVACIDADE -->
+    <section id="privacidade">
+      <h2>Privacidade e segurança</h2>
+      <p class="lead">O Omega trabalha no seu computador e para você.</p>
+      <ul>
+        <li><b>Tudo é local.</b> Nada do que o Omega mede ou aprende sai do seu PC. As únicas conexões são as da instalação (Windhawk, Nilesoft Shell e Rusty Files, das fontes oficiais) e a consulta às versões publicadas no GitHub, para as atualizações.</li>
+        <li><b>Painéis só no seu PC.</b> Os painéis respondem apenas em <code>127.0.0.1</code>. Qualquer mudança exige um token gerado a cada vez que o motor inicia, entregue só dentro da página, e o servidor confere o tipo, o limite e o formato de cada valor antes de gravar. Nenhum site aberto no navegador consegue mexer nas suas configurações.</li>
+        <li><b>Cada otimização tem a sua chave</b> e um caminho de volta. As políticas de memória nunca fecham apps e nunca tocam em sistema, anti-cheat ou antivírus.</li>
+        <li><b>Backups antes de mudar.</b> O visual exporta os valores originais do registro, a camada da placa de vídeo faz backup do banco de perfis do driver, e os hooks do Claude guardam uma cópia do seu <code>settings.json</code>.</li>
+        <li><b>Mínimo de privilégio.</b> Dock e motor de memória rodam como o seu usuário. Só o que mexe no sistema pede administrador, e uma vez só.</li>
+      </ul>
+    </section>
+
+    <!-- ===================================================== DEV -->
+    <section id="dev">
+      <h2>Para desenvolvedores</h2>
+      <p class="lead">O código está em <a href="https://github.com/azdro-ui/omega-win">github.com/azdro-ui/omega-win</a>. As notas técnicas detalhadas, na ordem em que as coisas foram feitas, estão no <a href="https://github.com/azdro-ui/omega-win/blob/main/docs/TECNICO.md">registro técnico</a>.</p>
+      <h3>Estrutura do repositório</h3>
+      <div class="card">
+        <div class="row"><span class="k"><code>dock/</code></span><div>O dock nativo em Rust (<code>omega-dock.exe</code>), com o agente de janelas, baterias, bandeja, mídia e o Claude no dock.</div></div>
+        <div class="row"><span class="k"><code>ram/</code></span><div>O motor de memória (<code>ram/core</code>, Rust), o painel ao vivo (<code>dashboard.html</code>), o painel de personalização (<code>settings.html</code>) e o Modo Console.</div></div>
+        <div class="row"><span class="k"><code>gpu/</code></span><div>A camada da placa de vídeo (<code>gpu/core</code>, Rust) e as ferramentas de medição.</div></div>
+        <div class="row"><span class="k"><code>setup/</code></span><div>O instalador (<code>omega-setup.exe</code>, Rust) e a página dele (<code>setup.html</code>), com o Omeguinha.</div></div>
+        <div class="row"><span class="k"><code>scripts/</code></span><div>A camada do sistema (<code>apply-system.ps1</code>), a instalação dos mods do Windhawk e a reversão completa (<code>uninstall.ps1</code>).</div></div>
+        <div class="row"><span class="k"><code>windhawk/</code></span><div><code>omega-mods.json</code>, a fonte única dos mods e das configurações, e o código-fonte dos mods.</div></div>
+        <div class="row"><span class="k"><code>shell/</code></span><div>O tema do Nilesoft Shell para os menus de contexto.</div></div>
+        <div class="row"><span class="k"><code>brand/</code></span><div>O logo, as variantes e o guia de uso.</div></div>
+        <div class="row"><span class="k"><code>docs/</code></span><div>Este site e o registro técnico.</div></div>
+      </div>
+      <h3>Compilar</h3>
+      <p>Tudo usa o Rust com o toolchain GNU do <code>rustup</code>: não precisa do Visual Studio. Cada script compila, roda os testes ou o autoteste e copia o executável para a pasta <code>bin</code> da parte. O instalador embute os outros executáveis, então compile-o por último.</p>
+      <pre><code>.\dock\build.ps1          <span class="c"># omega-dock.exe + testes</span>
+.\ram\core\build.ps1      <span class="c"># omega-ram.exe + autoteste</span>
+.\gpu\core\build.ps1      <span class="c"># omega-gpu.exe + autoteste</span>
+.\setup\build.ps1         <span class="c"># setup\bin\omega-setup.exe, com tudo dentro</span></code></pre>
+      <h3>Testar o instalador sem instalar</h3>
+      <pre><code>.\setup\bin\omega-setup.exe --demo                 <span class="c"># a experiência inteira, nada é instalado</span>
+.\setup\bin\omega-setup.exe --demo --uninstall     <span class="c"># o desinstalador, nada é removido</span>
+.\setup\bin\omega-setup.exe --demo --port 47830    <span class="c"># sem janela: abra http://127.0.0.1:47830/</span></code></pre>
+      <h3>Peça por peça, a partir do código</h3>
+      <pre><code>.\scripts\apply-system.ps1           <span class="c"># modo escuro, destaque, tema dos menus (reinicia o Explorer)</span>
+.\scripts\install-windhawk-mods.ps1  <span class="c"># os mods do Windhawk (1 UAC)</span>
+.\dock\install.ps1                   <span class="c"># o dock (-Uninstall volta)</span>
+.\ram\install-ram-engine.ps1         <span class="c"># o motor de memória</span>
+.\ram\install-console.ps1            <span class="c"># Modo Console, parte de administrador (1 UAC; -Uninstall remove)</span>
+.\gpu\install-gpu-layer.ps1          <span class="c"># a camada da placa de vídeo (1 UAC)</span></code></pre>
+      <p>Para ajustar o visual, edite <code>windhawk/omega-mods.json</code> e rode <code>install-windhawk-mods.ps1</code> de novo: aplica na hora, sem reiniciar.</p>
+      <h3>Como as versões são publicadas</h3>
+      <p>Cada envio para <code>main</code> dispara o GitHub Actions, que compila tudo, gera o <code>omega-setup.exe</code> e publica um release com a versão <code>1.0.&lt;número do build&gt;</code>. Envios que só mudam <code>docs/</code> ou arquivos <code>.md</code> não publicam. As instalações existentes encontram a versão nova pelas <a href="#atualizacoes">atualizações automáticas</a>.</p>
+    </section>
+
+    <!-- ===================================================== FAQ -->
+    <section id="faq">
+      <h2>Perguntas frequentes</h2>
+      <p class="lead">E o que fazer quando algo não sai como esperado.</p>
+      <details class="q"><summary>O Windows disse que protegeu o computador ao abrir o instalador.</summary><div><p>É o SmartScreen, que avisa sobre programas baixados que ele ainda não conhece. Se você baixou o <code>omega-setup.exe</code> da página de versões do repositório, clique em <b>Mais informações → Executar assim mesmo</b>.</p></div></details>
+      <details class="q"><summary>O dock não apareceu.</summary><div><p>Encoste o cursor na última linha de pixels da tela, no centro: com uma janela maximizada ou em tela cheia, o dock fica escondido. Se ele não vier, faça logoff e login de novo: a tarefa “Omega-Win Dock” o inicia com o Windows e o reabre em até 2 minutos se ele fechar.</p></div></details>
+      <details class="q"><summary>Vejo a barra de tarefas do Windows junto com o dock.</summary><div><p>Quem esconde a barra nativa é o mod Windows 11 Taskbar Styler, do componente Visual do Windows. Instale esse componente, ou confira no app do Windhawk se o mod está ativado.</p></div></details>
+      <details class="q"><summary>Um app parece travado depois de um jogo.</summary><div><p>Ele pode ter ficado congelado pelo Modo Console. Use a saída de emergência: <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>End</kbd>, ou o atalho “Sair do Modo Console” no Iniciar ou na área de trabalho. Também há o botão Descongelar tudo no painel. Reiniciar o PC sempre resolve.</p></div></details>
+      <details class="q"><summary>O painel de personalização não abre.</summary><div><p>Ele é servido pelo motor de memória. Confira se o componente Motor de memória está instalado e se a tarefa “Omega-Win RAM” existe no Agendador de Tarefas. Se a página disser que ficou desatualizada, recarregue: o motor reiniciou e gerou um token novo.</p></div></details>
+      <details class="q"><summary>A opção da placa de vídeo, ou a do Claude, aparece desativada.</summary><div><p>A camada da placa de vídeo só funciona com uma placa NVIDIA, e o Claude no dock precisa do Claude Code instalado no seu usuário. Sem eles, o instalador desativa essas opções.</p></div></details>
+      <details class="q"><summary>Quero desfazer tudo, mesmo sem o desinstalador.</summary><div><p>Num PowerShell, dentro da pasta <code>%USERPROFILE%\.omega\app</code> (ou do repositório), rode:</p><pre><code>.\scripts\uninstall.ps1                <span class="c"># desfaz dock, memória, GPU, Modo Console, mods e visual (1 UAC)</span>
+.\scripts\uninstall.ps1 -RemoveTools   <span class="c"># e também desinstala o Windhawk e o Nilesoft Shell (e o Zebar, se houver)</span></code></pre></div></details>
+      <details class="q"><summary>Como desligo só uma otimização?</summary><div><p>Cada política de memória, cada regra da placa de vídeo e cada parte do modo desempenho tem a sua chave no <a href="#painel">painel</a>. Pelo terminal: <code>omega-ram.exe --policy p6 off | Out-Host</code>.</p></div></details>
+      <details class="q"><summary>Por que o motor de memória não comprimiu um app?</summary><div><p>Ele deixa de fora, de propósito: apps em foco, apps de voz e música, ferramentas de desenvolvimento, sistema, anti-cheat, antivírus, apps que você protegeu e abas de navegador que ele aprendeu que puxam a memória de volta. Cada ação, e o motivo, aparece no <a href="http://127.0.0.1:47820/">painel ao vivo</a>.</p></div></details>
+      <details class="q"><summary>Como volto o dock à ordem padrão?</summary><div><p>Botão direito no Iniciar do dock → <b>Restaurar a ordem da barra</b>.</p></div></details>
+      <details class="q"><summary>Como paro as atualizações automáticas?</summary><div><p>Painel → <b>Sobre e restaurar</b> → desligue <b>Atualizar automaticamente</b>.</p></div></details>
+    </section>
+
+    <!-- ===================================================== CRÉDITOS -->
+    <section id="creditos">
+      <h2>Créditos</h2>
+      <p class="lead">O Omega-Win existe em cima do trabalho de outras pessoas. Obrigado.</p>
+      <div class="card">
+        <div class="row"><b><a href="https://windhawk.net">Windhawk</a></b><div>Da Ramen Software. Baixado pelo <code>winget</code>, com a licença dele.</div></div>
+        <div class="row"><b><a href="https://github.com/ramensoftware/windhawk-mods">Mods do Windhawk</a></b><div>De m417z, crazyboyybs, Lockframe e incconutwo, com a licença indicada no código-fonte de cada um. O layout da barra parte do tema DockLike, do <a href="https://github.com/ramensoftware/windows-11-taskbar-styling-guide">guia de estilos da barra</a>, e o do Explorer parte do tema Float do File Explorer Styler.</div></div>
+        <div class="row"><b><a href="https://nilesoft.org">Nilesoft Shell</a></b><div>Os menus de contexto. Baixado pelo <code>winget</code>, com a licença dele.</div></div>
+        <div class="row"><b><a href="https://github.com/gelenmedya/rustyfiles">Rusty Files</a></b><div>De gelenmedya. Baixado do release oficial, com a licença dele.</div></div>
+        <div class="row"><b><a href="https://github.com/GameTechDev/PresentMon">PresentMon</a></b><div>Da Intel, licença MIT. Mede os quadros nos jogos.</div></div>
+        <div class="row"><b><a href="https://github.com/glzr-io/zebar">systray-util do Zebar</a></b><div>Da glzr-io, licença MIT. Adaptado para os ícones da bandeja no dock.</div></div>
+        <div class="row"><b><a href="https://github.com/rajchauhan28/redragon-mouse-linux">redragon-mouse-linux</a></b><div>Licença MIT. O protocolo de bateria dos receptores 2.4G.</div></div>
+        <div class="row"><b><a href="https://github.com/NVIDIA/nvapi">NVAPI</a> e NVML</b><div>Interfaces oficiais da NVIDIA, usadas pela camada da placa de vídeo.</div></div>
+      </div>
+      <p class="muted">Windows é marca da Microsoft, NVIDIA e G-Sync são marcas da NVIDIA, e Claude e Claude Code são marcas da Anthropic. O Omega-Win é um projeto independente, sem vínculo com essas empresas.</p>
+    </section>
+
+    <footer>
+      <span><picture><source srcset="assets/omega-horizontal-on-dark.svg" media="(prefers-color-scheme: dark)"><img src="assets/omega-horizontal.svg" alt="Omega" width="81" height="18"></picture></span>
+      <span><a href="https://github.com/azdro-ui/omega-win">GitHub</a> · <a href="https://github.com/azdro-ui/omega-win/releases">Versões</a> · <a href="https://github.com/azdro-ui/omega-win/blob/main/docs/TECNICO.md">Registro técnico</a> · <a href="#inicio">Voltar ao topo</a></span>
+    </footer>
+  </main>
+</div>
+
+<script>
+/* Omeguinha: the logo's pixel Ω with eyes (the same shapes as the installer's), on a 24 x 13 grid of 12 px cells. */
+(() => {
+  const cv = document.getElementById("cv"), g = cv.getContext("2d"), bubble = document.getElementById("say");
+  const GW = 24, GH = 13, CELL = 12, GROUND = 12, MIDX = 12;
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const dpr = Math.max(1, Math.round(window.devicePixelRatio || 1));
+  cv.width = GW * CELL * dpr; cv.height = GH * CELL * dpr;
+  const C = { blue: "#3884FC", ink: "#1F1A18", white: "#F5F5F7", deck: "#8E8E93", ground: "rgba(120,116,106,.32)" };
+  const px = (x, y, c) => { if (x < 0 || y < 0 || x >= GW || y >= GH) return; g.fillStyle = c; g.fillRect(x * CELL * dpr, y * CELL * dpr, CELL * dpr, CELL * dpr); };
+  const SHAPES = {
+    n: ["..####..", ".#e##e#.", "##....##", "##....##", "##....##", ".##..##.", "..#..#..", "###..###"],
+    sq: ["..######..", ".##e##e##.", "###....###", "###....###", ".###..###.", "..##..##..", "####..####"],
+    st: ["..###..", ".#e#e#.", "##...##", "##...##", "##...##", "##...##", ".##.##.", "..#.#..", "##...##"],
+  };
+  function omega(cx, ground, o) {
+    const rows = SHAPES[o.shape || "n"], x = cx - (rows[0].length >> 1), y = ground - rows.length;
+    rows.forEach((r, j) => [...r].forEach((ch, i) => {
+      if (ch === ".") return;
+      if (ch === "#") { px(x + i, y + j, C.blue); return; }
+      const ex = x + i + o.lx, ey = y + j;               // an eye: white, with the pupil where the cursor is
+      if (o.blink) { px(ex, ey, C.ink); return; }
+      if (o.happy) { px(ex, ey - 1, C.ink); return; }
+      px(ex, ey - 1, C.white); px(ex, ey, C.white); px(ex, o.up ? ey - 1 : ey, C.ink);
+    }));
+  }
+  const hop = (p, h) => -Math.round(4 * p * (1 - p) * h);
+  let lx = 0, up = false, hopAt = -9, happyUntil = 0, nextHop = 4 + Math.random() * 5;
+  function draw(t) {
+    g.clearRect(0, 0, cv.width, cv.height);
+    for (let x = 3; x < GW - 3; x++) px(x, GROUND, C.ground);
+    const k = t - hopAt, p = Math.min(1, k / .55), jumping = k >= 0 && k < .55;
+    const shape = jumping ? (p < .12 ? "sq" : "st") : (k >= .55 && k < .66 ? "sq" : "n");
+    if (jumping && k > .3) for (const s of [-1, 1]) px(MIDX + s * (3 + Math.round(p * 3)), GROUND - 1, C.deck);   // dust
+    omega(MIDX, GROUND + (jumping ? hop(p, 3) : 0), { shape, lx, up, blink: !still && (t % 3.7) > 3.58, happy: t < happyUntil });
+  }
+  const POKES = ["Ei! Isso faz cócegas.", "Oi de novo!", "Pode clicar, eu aguento.", "Ω!", "Já baixou o instalador?", "Eu cuido da sua RAM, prometo."];
+  let line = 0, t0 = performance.now();
+  const now = () => (performance.now() - t0) / 1000;
+  cv.addEventListener("click", () => {
+    const t = now();
+    if (!still) { hopAt = t; happyUntil = t + .9; }
+    bubble.textContent = POKES[line++ % POKES.length];
+    if (still) draw(t);
+  });
+  addEventListener("pointermove", (e) => {
+    const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * GW, y = (e.clientY - r.top) / r.height * GH;
+    const nlx = x < MIDX - 3 ? -1 : x > MIDX + 3 ? 1 : 0, nup = y < GROUND - 9;
+    if (nlx !== lx || nup !== up) { lx = nlx; up = nup; if (still) draw(now()); }
+  }, { passive: true });
+  if (still) { draw(0); return; }
+  let last = -1;
+  (function frame() {
+    const t = Math.floor(now() * 12) / 12;                 // 12 fps: whole pixels, sprite-like motion
+    if (t !== last) {
+      last = t;
+      if (t > nextHop) { hopAt = t; nextHop = t + 6 + Math.random() * 6; }
+      draw(t);
+    }
+    requestAnimationFrame(frame);
+  })();
+})();
+
+/* the section in view, in the side menu; the menu button on small screens */
+(() => {
+  const links = [...document.querySelectorAll("#nav a")], side = document.getElementById("side"), btn = document.getElementById("menu");
+  const io = new IntersectionObserver((es) => {
+    for (const e of es) if (e.isIntersecting) links.forEach((a) => {
+      const on = a.getAttribute("href") === "#" + e.target.id;
+      a.classList.toggle("on", on);
+      if (on) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
+    });
+  }, { rootMargin: "-25% 0px -65% 0px" });
+  document.querySelectorAll("main section").forEach((s) => io.observe(s));
+  const setOpen = (open) => { side.classList.toggle("open", open); btn.setAttribute("aria-expanded", open); };
+  btn.addEventListener("click", () => setOpen(!side.classList.contains("open")));
+  links.forEach((a) => a.addEventListener("click", () => setOpen(false)));
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && side.classList.contains("open")) { setOpen(false); btn.focus(); } });
+})();
+</script>
+</body>
+</html>

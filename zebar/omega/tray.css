@@ -1,0 +1,128 @@
+/* Omega dock: one pill at the bottom centre replacing the taskbar (the native one is collapsed by the Windhawk styler):
+   start · apps · media · tray · clock · batteries. Hides with maximized windows / games, back from the bottom edge. */
+body { display: flex; align-items: flex-end; justify-content: center; padding: 0 8px 4px; }
+
+.wrap { position: relative; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  transform: translateY(72px) scale(0.97); opacity: 0; transform-origin: bottom center;
+  transition: transform 560ms var(--ease-out), opacity 320ms var(--ease-out); }
+.wrap[data-state="shown"] { transform: none; opacity: 1; }
+.wrap[data-state="hidden"] { transition-duration: 380ms, 260ms; transition-timing-function: cubic-bezier(0.55, 0, 0.75, 0.2); }
+
+/* ---------- pill ---------- */
+.pill { position: relative; height: 54px; display: flex; align-items: center; gap: 2px; padding: 0 12px 0 10px; white-space: nowrap; }
+.pill > :not(.shape) { position: relative; z-index: 1; }
+/* the body: a black SVG path with room above for the swell; drawn by tray.js */
+.shape { position: absolute; left: 0; top: -9px; overflow: visible; filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.5)); }
+.shape path { fill: var(--pill); }
+/* icons that grow under the cursor (transform set per frame by the same spring) */
+.mag { transform-origin: 50% 100%; will-change: transform; }
+.start { width: 44px; height: 44px; } .start svg { width: 19px; height: 19px; }
+.apps { display: flex; align-items: center; gap: 2px; }
+.app { position: relative; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; }
+.app img { width: 30px; height: 30px; pointer-events: none; -webkit-user-drag: none; }
+.app .ph { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: rgba(255, 255, 255, 0.12); font-weight: 600; pointer-events: none; }
+.app .dot { position: absolute; bottom: 1px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 2px; background: rgba(255, 255, 255, 0.5);
+  opacity: 0; transition: width 260ms var(--ease-spring), margin 260ms var(--ease-spring), opacity 200ms, background 200ms; pointer-events: none; }
+.app.run .dot { opacity: 1; }
+.app.act .dot { width: 14px; margin-left: -7px; background: rgba(255, 255, 255, 0.95); }
+.app.launching img { animation: bounce 520ms var(--ease-out) 2; }
+/* Recycle Bin: an outline bin; papers inside when it has something */
+.trash svg { width: 28px; height: 28px; color: rgba(255, 255, 255, 0.82); pointer-events: none; }
+.trash .trash-paper { opacity: 0; transition: opacity 200ms; }
+.trash.full .trash-paper { opacity: 1; }
+/* reordering: neighbours glide aside (translate composes with the magnification transform) */
+.app { transition: translate 280ms var(--ease-spring); }
+.app.dragging { transition: none; z-index: 2; cursor: grabbing; }
+.app.dragging img { filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.55)); }
+/* a file dragged over an icon: it lights up */
+.app.drop { background: rgba(255, 255, 255, 0.14); }
+@keyframes bounce { 40% { transform: translateY(-9px); } }
+/* now playing: art tile + play/pause */
+.media { display: flex; align-items: center; gap: 2px; }
+.media[hidden] { display: none; }
+.m-art { width: 34px; height: 34px; border-radius: 9px; background: rgba(255, 255, 255, 0.12) center / cover; margin: 0 2px; }
+/* label above the hovered item */
+.tip { position: absolute; bottom: 62px; left: 0; padding: 5px 12px; border-radius: 999px; background: var(--pill); color: var(--text);
+  font-size: 12.5px; font-weight: 500; white-space: nowrap; pointer-events: none; opacity: 0; transform: translateY(4px) scale(0.96);
+  transition: opacity 160ms var(--ease-out), transform 260ms var(--ease-spring), left 200ms var(--ease-out); box-shadow: 0 6px 16px -6px rgba(0, 0, 0, 0.6); }
+.tip.on { opacity: 1; transform: none; }
+.wrap.sys-open .tip, .wrap.snd-open .tip, .wrap.ctx-open .tip { display: none; }
+/* right-click menu: floats above the app it belongs to */
+.ctx { position: absolute; bottom: 62px; left: 0; display: none; flex-direction: column; min-width: 220px; max-width: 290px; padding: 6px;
+  border-radius: 16px; background: var(--pill); box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.75); transform-origin: bottom center; }
+.wrap.ctx-open .ctx { display: flex; animation: rise 380ms var(--ease-spring); }
+.ctx button { display: block; text-align: left; padding: 8px 12px; border-radius: 10px; font-size: 13px; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background 120ms; }
+.ctx button:hover, .ctx button:focus-visible { background: rgba(255, 255, 255, 0.09); outline: none; }
+.ctx hr { border: 0; height: 1px; margin: 4px 8px; background: rgba(255, 255, 255, 0.1); }
+.ctx .muted { color: var(--text-2); }
+/* "show desktop" sliver at the end, like the taskbar's corner */
+.desk { width: 5px; height: 28px; margin: 0 2px 0 8px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); transition: background 160ms, height 220ms var(--ease-spring); }
+.desk:hover { background: rgba(255, 255, 255, 0.4); height: 34px; }
+/* an app asking for attention (the taskbar's orange flash): orange dot + a little hop */
+.app.attn .dot { opacity: 1; width: 6px; height: 6px; margin-left: -3px; bottom: 0; background: var(--amber); }
+.app.attn img { animation: bounce 520ms var(--ease-out) 2; }
+.sep { width: 1px; height: 20px; margin: 0 6px; background: rgba(255, 255, 255, 0.12); flex: none; }
+/* hidden icons panel above the pill, opened by the chevron */
+.sys { display: none; flex-wrap: wrap; justify-content: flex-end; gap: 2px; max-width: 232px; padding: 7px; border-radius: 18px;
+  background: var(--pill); box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.75); }
+/* panels above the pill: the window grows first (measured invisibly), then the panel springs in from the button's corner;
+   closing plays the reverse before the window shrinks. Icons arrive in a short cascade. */
+.sys, .snd { transform-origin: bottom right; }
+.wrap.sys-open-measure .sys:not(:empty), .wrap.snd-open-measure .snd, .wrap.ctx-open-measure .ctx { display: flex; visibility: hidden; }
+.wrap.sys-open .sys:not(:empty) { display: flex; animation: rise 420ms var(--ease-spring); }
+.wrap.sys-open-closing .sys, .wrap.snd-open-closing .snd, .wrap.ctx-open-closing .ctx { animation: sink 180ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+.wrap.sys-open .sys button { animation: pop 360ms var(--ease-spring) backwards; animation-delay: calc(var(--i, 0) * 18ms + 60ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(12px) scale(0.92); } }
+@keyframes sink { to { opacity: 0; transform: translateY(8px) scale(0.95); } }
+@keyframes pop { from { opacity: 0; transform: scale(0.5); } }
+.more svg { transition: transform 260ms var(--ease-out); }
+.wrap.sys-open .more svg { transform: rotate(180deg); }
+.wrap.no-icons .more, .wrap.no-icons .more + .sep { display: none; }
+.sys button { width: 30px; height: 34px; border-radius: 10px; display: grid; place-items: center; transition: background 140ms; }
+.sys img { width: 16px; height: 16px; image-rendering: -webkit-optimize-contrast; }
+.ic { width: 34px; height: 34px; border-radius: 12px; display: grid; place-items: center; color: var(--text); transition: background 140ms, transform 180ms var(--ease-spring); }
+.ic:active, .clock:active { transform: scale(0.92); }
+.ic svg { width: 17px; height: 17px; }
+.ic svg, .sys img, .clock * { pointer-events: none; } /* clicks always land on the button itself */
+.sys button:hover, .ic:hover, .clock:hover { background: rgba(255, 255, 255, 0.08); }
+.wrap.snd-open #vol { background: rgba(255, 255, 255, 0.12); }
+.ic[hidden] { display: none; }
+.clock { height: 38px; padding: 0 10px; border-radius: 12px; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; line-height: 1.15; color: var(--text); transition: background 140ms; }
+.clock b { font: 600 13px 'Segoe UI Variable Display', 'Segoe UI', sans-serif; }
+.clock small { font-size: 11.5px; color: var(--text-2); }
+
+/* battery rings: ring + % underneath (like a two-line clock) */
+.batt { display: flex; gap: 6px; padding: 0 2px; }
+.chip { width: 30px; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.chip .ring { width: 26px; height: 26px; position: relative; }
+.chip .ring svg { width: 100%; height: 100%; }
+.chip .ring .ico { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text); }
+.chip .ring .ico svg { width: 12px; height: 12px; }
+.chip b { font-size: 10.5px; font-weight: 600; line-height: 12px; letter-spacing: -0.1px; }
+.chip.sleep { opacity: 0.4; }
+.chip.more b { font-size: 12px; color: var(--text-2); line-height: 26px; }
+
+/* ---------- sound panel (speaker button): volume + outputs, one click from headset to monitor ---------- */
+.snd { display: none; flex-direction: column; gap: 12px; width: 288px; padding: 14px 12px 10px; border-radius: 20px;
+  background: var(--pill); box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.75); }
+.wrap.snd-open .snd { display: flex; animation: rise 420ms var(--ease-spring); }
+.snd-vol { display: flex; align-items: center; gap: 10px; padding: 0 4px; color: var(--text-2); }
+.snd-vol svg { width: 17px; height: 17px; }
+.snd-vol input { flex: 1; appearance: none; height: 6px; border-radius: 3px; cursor: pointer;
+  background: linear-gradient(90deg, var(--text) var(--v, 50%), rgba(255, 255, 255, 0.16) var(--v, 50%)); }
+.snd-vol input::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45); }
+.snd-vol input:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; }
+.snd-vol b { width: 26px; text-align: right; font-size: 12px; font-weight: 600; color: var(--text); }
+.snd-outs { display: flex; flex-direction: column; gap: 2px; }
+.snd-outs:empty { display: none; }
+.snd-outs button { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 12px; font-size: 13px; color: var(--text);
+  transition: background 140ms, transform 180ms var(--ease-spring); }
+.snd-outs button:hover { background: rgba(255, 255, 255, 0.07); }
+.snd-outs button:active { transform: scale(0.97); }
+.snd-outs button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.snd-outs svg { width: 16px; height: 16px; flex: none; color: var(--text-2); }
+.snd-outs span { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.snd-outs .ck { color: var(--blue); visibility: hidden; }
+.snd-outs button.on .ck { visibility: visible; }
+.snd-outs button.on > svg:first-child { color: var(--text); }

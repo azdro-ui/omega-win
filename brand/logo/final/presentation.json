@@ -1,0 +1,31 @@
+{
+  "brand": "Omega",
+  "tagline": "O Windows do seu jeito, mais leve",
+  "brief": "Omega-Win é uma suíte de personalização e desempenho para Windows 11: um dock nativo, um motor que comprime a memória dos apps de fundo, o Modo Omega para jogos e uma camada para a placa de vídeo. A marca precisa ser leve, inteligente e calorosa, funcionar em 16 px no dock e nas notificações, e conversar com a pixel art das animações.",
+  "adjectives": ["fluido", "leve", "inteligente", "caloroso"],
+  "criteria": "Sucesso: reconhecível em 16 px, funciona em uma cor, longe dos clichês de desempenho (raio, foguete, engrenagem, chip) e coerente com as animações em pixel.",
+  "industry": "software",
+  "nav": ["Dock", "Memória", "Modo Omega"],
+  "brand_color": "#3884FC",
+  "greyscale": false,
+  "designer": "Claude",
+  "round": 2,
+  "concepts": [
+    {
+      "name": "Ω de pixel",
+      "symbol": "omega-symbol.svg",
+      "lockup": "omega-horizontal.svg",
+      "symbol_on_tile": "omega-app-tile.svg",
+      "lockup_on_dark": "omega-horizontal-on-dark.svg",
+      "tile_color": "#3884FC",
+      "idea": "O Ω montado em blocos numa grade 8 × 8 — o mesmo idioma da pixel art das animações do Omega.",
+      "rationale": [
+        "Em 16 px cada bloco vira 2 × 2 pixels: nítido, sem borrão",
+        "Conversa com o Omeguinha e o mascote do Claude no dock",
+        "Nome em letras de pixel desenhadas para o logo: nenhuma fonte a licenciar"
+      ]
+    }
+  ],
+  "recommendation": "Ω de pixel: a direção escolhida — o mais nítido em tamanhos pequenos e o que mais se parece com o próprio Omega.",
+  "next_steps": ["Aplicar no painel, nas notificações e no dock", "Usar o guia de uso em novos materiais"]
+}

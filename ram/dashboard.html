@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Omega RAM</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%208%208%22%20shape-rendering%3D%22crispEdges%22%3E%3Cpath%20fill%3D%22%233884FC%22%20d%3D%22M2%200h4v1h-4ZM1%201h6v1h-6ZM0%202h2v1h-2ZM6%202h2v1h-2ZM0%203h2v1h-2ZM6%203h2v1h-2ZM0%204h2v1h-2ZM6%204h2v1h-2ZM1%205h2v1h-2ZM5%205h2v1h-2ZM2%206h1v1h-1ZM5%206h1v1h-1ZM0%207h3v1h-3ZM5%207h3v1h-3Z%22/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#050506; --card:#0d0e10; --line:rgba(255,255,255,.08); --text:#f5f5f7; --dim:rgba(235,235,245,.55);
+          --mint:#3DF2A0; --amber:#FFB547; --red:#FF5A4F; --blue:#64d2ff; --violet:#bf5af2; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI Variable","Segoe UI",system-ui,sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:22px 28px 6px; }
+  header h1 { font-size:20px; font-weight:650; margin:0; letter-spacing:-.01em; }
+  .mode { font-size:12px; padding:3px 10px; border-radius:999px; background:rgba(100,210,255,.12); color:var(--blue); }
+  .live { margin-left:auto; color:var(--dim); font-size:12px; } .dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--mint); margin-right:6px; box-shadow:0 0 8px var(--mint); }
+  main { padding:14px 28px 32px; display:grid; gap:14px; grid-template-columns:repeat(12,1fr); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:16px 18px; }
+  .tile { grid-column:span 2; } .tile b { display:block; font-size:24px; font-weight:650; font-variant-numeric:tabular-nums; margin-top:4px; }
+  .tile small, .card h2 small { color:var(--dim); font-size:12px; font-weight:400; }
+  .card h2 { margin:0 0 10px; font-size:13px; font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; }
+  .wide { grid-column:span 8; } .side { grid-column:span 4; } .full { grid-column:span 12; }
+  .bar { display:flex; height:22px; border-radius:8px; overflow:hidden; background:rgba(255,255,255,.05); margin:6px 0 10px; }
+  .bar span { height:100%; transition:width .6s cubic-bezier(.32,.72,0,1); }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:12px; color:var(--dim); } .legend i { display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+  canvas { width:100%; height:190px; display:block; }
+  .gauge { font-size:44px; font-weight:700; font-variant-numeric:tabular-nums; } .gauge small { font-size:14px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; } td, th { padding:7px 6px; border-bottom:1px solid var(--line); text-align:left; font-size:13px; }
+  th { color:var(--dim); font-weight:500; font-size:12px; } td.num { text-align:right; }
+  .chip { font-size:11px; padding:2px 8px; border-radius:999px; background:rgba(255,255,255,.07); color:var(--dim); }
+  .chip.jogo, .chip.pesado { background:rgba(61,242,160,.14); color:var(--mint); } .chip.navegador { background:rgba(100,210,255,.13); color:var(--blue); }
+  .chip.comunicacao { background:rgba(191,90,242,.14); color:var(--violet); } .chip.sistema { background:rgba(255,255,255,.04); }
+  .front { color:var(--mint); font-weight:600; }
+  ul.adv { list-style:none; margin:0; padding:0; } ul.adv li { padding:8px 0; border-bottom:1px solid var(--line); font-size:13px; } ul.adv li:last-child { border:0; }
+  .empty { color:var(--dim); font-size:13px; }
+  .sess { display:grid; gap:8px; } .mind, .srow { padding:10px 12px; border-radius:12px; background:rgba(255,255,255,.03); font-size:13px; }
+  .mind small, .srow small { display:block; color:var(--dim); font-size:12px; margin-top:3px; } .srow .when { color:var(--dim); font-size:12px; margin-right:10px; }
+  .pols { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+  .pol { display:flex; gap:12px; align-items:flex-start; cursor:pointer; padding:10px 12px; border-radius:14px; background:rgba(255,255,255,.03); }
+  .pol input { position:absolute; opacity:0; width:1px; height:1px; }
+  .pol .sw { flex:none; width:38px; height:22px; border-radius:999px; background:rgba(255,255,255,.14); position:relative; transition:background .2s; margin-top:2px; }
+  .pol .sw::after { content:""; position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:#fff; transition:transform .25s cubic-bezier(.32,.72,0,1); }
+  .pol input:checked + .sw { background:var(--mint); } .pol input:checked + .sw::after { transform:translateX(16px); }
+  .pol input:focus-visible + .sw { outline:2px solid var(--blue); outline-offset:2px; }
+  .pol b { display:block; font-weight:600; font-size:13px; } .pol small { color:var(--dim); font-size:12px; }
+  .pf { margin-top:10px; font-size:12px; color:var(--dim); } .pf.warn { color:var(--amber); }
+  @media (max-width: 1000px) { .pols { grid-template-columns:1fr; } .tile { grid-column:span 6; } .wide, .side { grid-column:span 12; } main, header { padding-left:16px; padding-right:16px; } }
+</style>
+</head>
+<body>
+<header><h1>Omega RAM Engine</h1><span class="mode" id="mode">conectando…</span><span class="live"><span class="dot"></span><span id="clock">conectando…</span></span></header>
+<main>
+  <div class="card tile"><small>Disponível</small><b id="t-avail">–</b><small id="t-avail2"></small></div>
+  <div class="card tile"><small>Em uso</small><b id="t-used">–</b><small id="t-used2"></small></div>
+  <div class="card tile"><small>Comprimida (depósito)</small><b id="t-comp">–</b><small>compressão nativa do Windows</small></div>
+  <div class="card tile"><small>Commit / limite</small><b id="t-commit">–</b><small id="t-commit2"></small></div>
+  <div class="card tile"><small>Leituras do disco por falta</small><b id="t-hard">–</b><small>páginas/s (hard faults)</small></div>
+  <div class="card tile"><small>Em foco</small><b id="t-front" style="font-size:17px">–</b><small id="t-front2"></small></div>
+
+  <div class="card full">
+    <h2>Memória física <small id="phys-total"></small></h2>
+    <div class="bar" id="bar"></div>
+    <div class="legend" id="legend"></div>
+  </div>
+
+  <div class="card full"><h2>Otimizações <small>valem na hora · nada fecha apps · desligar restaura o normal</small></h2>
+    <div class="pols" id="pols"></div><div class="pf" id="pf"></div></div>
+
+  <div class="card full"><h2>Sessões de jogo <small>o perito explica as travadas · o cérebro age na próxima sessão e confere se ajudou</small></h2>
+    <div id="sessions" class="sess"><div class="empty">nenhuma sessão de jogo de 3+ min ainda</div></div></div>
+
+  <div class="card wide"><h2>Últimos 30 minutos <small>disponível · commit · comprimida · previsão 60 s</small></h2><canvas id="chart"></canvas></div>
+  <div class="card side"><h2>Pressão de memória</h2><div class="gauge" id="pressure">–</div><div class="empty" id="pressure-txt"></div><canvas id="pchart" style="height:110px;margin-top:10px"></canvas></div>
+
+  <div class="card wide"><h2>Processos <small>agrupados por app · ninguém é aberto nem alterado</small></h2>
+    <table><thead><tr><th>App</th><th>Tipo</th><th class="num">Privada</th><th class="num">Em RAM</th><th class="num">Sem foco</th></tr></thead><tbody id="procs"></tbody></table></div>
+  <div class="card side"><h2>Decisões <small>ações executadas e avaliações</small></h2><ul class="adv" id="actions"></ul><ul class="adv" id="advice"><li class="empty">nenhuma intervenção indicada agora</li></ul></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const GB = (b) => (b / 2 ** 30).toFixed(2) + ' GB', MB = (b) => Math.round(b / 2 ** 20).toLocaleString('pt-BR') + ' MB';
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const KIND = { jogo: 'jogo', pesado: 'app pesado', navegador: 'navegador', comunicacao: 'comunicação', dev: 'dev', app: 'app', sistema: 'sistema' };
+function idle(m) { return m >= 9999 ? 'nunca' : m < 1 ? 'agora' : m < 60 ? Math.round(m) + ' min' : (m / 60).toFixed(1) + ' h'; }
+const TOKEN = '__OMEGA_TOKEN__';
+const POL = [['p1', 'P1 · pré-compressão', 'comprime apps e abas do navegador ociosos antes de um jogo/app pesado precisar (também ao prever a abertura)'],
+             ['p2', 'P2 · prioridade de memória', 'apps de fundo cedem o cache para o jogo/app pesado em foco'],
+             ['p4', 'P4 · reidratação', 'quando o jogo fecha, devolve à RAM os apps que a P1 comprimiu: voltar a eles é instantâneo'],
+             ['p3', 'P3 · avisos na ilha', 'commit perto do limite, pagefile com problema, VRAM transbordando, app vazando memória']];
+$('pols').innerHTML = POL.map(([k, n, d]) => `<label class="pol"><input type="checkbox" id="pol-${k}" data-k="${k}"><span class="sw"></span><span><b>${n}</b><small>${d}</small></span></label>`).join('');
+document.querySelectorAll('.pol input').forEach((el) => el.addEventListener('change', async () => {
+  try { const r = await fetch(`/api/policy?p=${el.dataset.k}&on=${el.checked ? 1 : 0}`, { method: 'POST', headers: { 'X-Omega-Token': TOKEN } }); if (!r.ok) throw 0; }
+  catch { el.checked = !el.checked; }
+  tick();
+}));
+function pColor(p) { return p >= 70 ? 'var(--red)' : p >= 45 ? 'var(--amber)' : 'var(--mint)'; }
+
+function render(s) {
+  const used = s.total - s.avail - s.modified;
+  $('clock').textContent = 'ao vivo · ' + s.at.slice(11);
+  $('t-avail').textContent = GB(s.avail); $('t-avail2').textContent = 'previsão 60 s: ' + GB(s.forecastAvail);
+  $('t-used').textContent = GB(used); $('t-used2').textContent = Math.round(100 * used / s.total) + '% dos ' + GB(s.total);
+  $('t-comp').textContent = MB(s.compressed);
+  $('t-commit').textContent = Math.round(100 * s.committed / s.commitLimit) + '%'; $('t-commit2').textContent = GB(s.committed) + ' de ' + GB(s.commitLimit);
+  $('t-hard').textContent = Math.round(s.hardReads).toLocaleString('pt-BR');
+  $('t-front').textContent = s.front || '–'; $('t-front2').textContent = KIND[s.frontKind] || '';
+  $('phys-total').textContent = GB(s.total);
+  const parts = [['Em uso', used - s.compressed, '#e9e9ee'], ['Comprimida', s.compressed, 'var(--violet)'], ['Modificada', s.modified, 'var(--amber)'], ['Standby (cache)', s.standby, 'var(--blue)'], ['Livre', s.free, 'var(--mint)']];
+  $('bar').innerHTML = parts.map(([n, v, c]) => `<span title="${n}: ${GB(v)}" style="width:${Math.max(0, 100 * v / s.total)}%;background:${c}"></span>`).join('');
+  $('legend').innerHTML = parts.map(([n, v, c]) => `<span><i style="background:${c}"></i>${n} ${GB(v)}</span>`).join('');
+  $('pressure').innerHTML = `<span style="color:${pColor(s.pressure)}">${s.pressure}</span><small> / 100</small>`;
+  $('pressure-txt').textContent = s.pressure >= 70 ? 'alta: o Windows já está apertando processos' : s.pressure >= 45 ? 'moderada: pouca folga para um app pesado' : 'baixa: folga suficiente';
+  $('procs').innerHTML = s.groups.slice(0, 14).map((g) => `<tr><td class="${g.front ? 'front' : ''}">${esc(g.name)}${g.count > 1 ? ` <small style="color:var(--dim)">×${g.count}</small>` : ''}</td><td><span class="chip ${g.kind}">${KIND[g.kind] || g.kind}</span></td><td class="num">${MB(g.private)}</td><td class="num">${MB(g.ws)}</td><td class="num">${g.front ? 'em foco' : idle(g.idleMin)}</td></tr>`).join('');
+  POL.forEach(([k]) => { const el = $('pol-' + k); if (document.activeElement !== el) el.checked = !!s[k]; });
+  $('pf').textContent = s.pfWarn ? '⚠ ' + s.pfWarn : s.pf ? 'Pagefile: ' + s.pf + ' · configuração correta, o Windows ajusta o tamanho sozinho' : '';
+  $('pf').className = 'pf' + (s.pfWarn ? ' warn' : '');
+  $('mode').textContent = [s.p1 && 'P1 pré-compressão', s.p2 && ('P2 prioridade' + (s.lowered ? ` · ${s.lowered} processos rebaixados agora` : '')), s.p3 && 'P3 avisos'].filter(Boolean).join(' · ') || 'modo monitoramento · nada é alterado';
+  $('actions').innerHTML = (s.actions || []).map((a) => `<li style="color:var(--mint)">✓ ${esc(a)}</li>`).join('');
+  $('advice').innerHTML = s.advice.length ? s.advice.map((a) => `<li>${esc(a)}</li>`).join('') : '<li class="empty">nenhuma intervenção indicada agora</li>';
+}
+
+function chart(canvas, series, max, opts = {}) {
+  const dpr = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr; canvas.height = h * dpr; const c = canvas.getContext('2d'); c.scale(dpr, dpr); c.clearRect(0, 0, w, h);
+  c.strokeStyle = 'rgba(255,255,255,.06)'; for (let i = 1; i < 4; i++) { c.beginPath(); c.moveTo(0, h * i / 4); c.lineTo(w, h * i / 4); c.stroke(); }
+  for (const s of series) {
+    const n = s.data.length; if (n < 2) continue;
+    c.beginPath(); s.data.forEach((v, i) => { const x = w * i / (n - 1), y = h - (h - 6) * Math.min(1, v / max) - 3; i ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.strokeStyle = s.color; c.lineWidth = 2; c.setLineDash(s.dash || []); c.stroke(); c.setLineDash([]);
+    if (s.fill) { c.lineTo(w, h); c.lineTo(0, h); c.closePath(); c.fillStyle = s.fill; c.fill(); }
+  }
+}
+let total = 17e9, limit = 44e9;
+async function tick() {
+  try { const s = await (await fetch('/api/state', { cache: 'no-store' })).json(); if (s.total) { total = s.total; limit = s.commitLimit; render(s); } } catch { $('clock').textContent = 'engine offline'; }
+}
+async function sessions() {
+  try {
+    const d = await (await fetch('/api/sessions', { cache: 'no-store' })).json();
+    const games = Object.entries(d.brain || {}).map(([g, m]) => `<div class="mind"><b>${esc(g)}</b> · ${m.Sessions} sessões`
+      + (m.Contain?.length ? ` · contidos: ${esc(m.Contain.join(', '))}` : '') + (m.GaveUp?.length ? ` · não ajudou (deixados em paz): ${esc(m.GaveUp.join(', '))}` : '')
+      + (m.MemorySensitive ? ' · <span style="color:var(--amber)">sensível a paginação</span>' : '')
+      + (m.Log?.length ? `<small>${m.Log.slice(-3).map(esc).join('<br>')}</small>` : '') + '</div>').join('');
+    const rows = (d.sessions || []).map((s) => `<div class="srow"><span class="when">${esc(s.at)}</span><b>${esc(s.title)}</b><small>${esc(s.sub)}</small></div>`).join('');
+    if (rows || games) $('sessions').innerHTML = games + rows;
+  } catch { }
+}
+async function history() {
+  try {
+    const h = await (await fetch('/api/history', { cache: 'no-store' })).json();
+    chart($('chart'), [
+      { data: h.map((p) => p.committed), color: 'rgba(255,181,71,.9)' },
+      { data: h.map((p) => p.avail), color: '#3DF2A0', fill: 'rgba(61,242,160,.08)' },
+      { data: h.map((p) => p.compressed), color: '#bf5af2' },
+      { data: h.map((p) => p.forecast), color: 'rgba(100,210,255,.8)', dash: [4, 4] }], Math.max(total, ...h.map((p) => p.committed)));
+    chart($('pchart'), [{ data: h.map((p) => p.pressure), color: '#FFB547', fill: 'rgba(255,181,71,.10)' }], 100);
+  } catch { }
+}
+tick(); history(); sessions(); setInterval(tick, 2000); setInterval(history, 6000); setInterval(sessions, 30000);
+</script>
+</body>
+</html>

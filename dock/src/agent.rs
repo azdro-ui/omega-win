@@ -1,0 +1,237 @@
+//! The agent, in-process since 2026-12-07: everything the omega-battery.exe helper (C#/.NET, ~33 MB, its own process) did
+//! for the dock — pinned/open apps and their icons, maximized/full-screen/game state and performance mode, the commands
+//! (activate, launch, menus, pin...), batteries, drives, Recycle Bin, brightness, audio output and its habits, Windows
+//! notifications — now threads of the dock. Same `Msg`s and the same one-line commands as the old stdin/stdout protocol.
+//! agent_win.rs: apps, windows, performance mode, hooks, previews · agent_sys.rs: devices, drives, trash, brightness,
+//! audio output, habits, toasts. The dock is built with panic = "abort": every Windows failure here is "no result".
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct App {
+    pub key: String,
+    pub name: String,
+    /// index in the pin list ("launch <i>"), if pinned
+    pub pin: Option<usize>,
+    /// window handles ("activate <hwnd>" only accepts these)
+    pub wins: Vec<i64>,
+    pub active: bool,
+}
+
+/// A battery-powered device (Bluetooth, BLE, Compx 2.4G receivers), every 30 s and on device changes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    /// headphones, mouse, keyboard, gamepad, pen, phone, device
+    pub kind: String,
+    pub level: Option<u8>,
+    pub charging: bool,
+    pub online: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Msg {
+    Apps(Vec<App>),
+    /// the shell's own 64 px icon, premultiplied BGRA, top-down
+    Icon { key: String, w: u32, h: u32, px: Vec<u8> },
+    Chrome { maxed: bool },
+    Fullscreen(bool),
+    Perf { on: bool, game: bool },
+    /// an app's jump-list tasks (id, title) for its right-click menu
+    Menu { key: String, tasks: Vec<(String, String)>, pinned: bool, wins: usize, can_pin: bool },
+    Trash(bool),
+    /// a window flashed for attention (taskbar flash)
+    Attn(i64),
+    /// monitor brightness over DDC/CI: None = the monitor doesn't answer
+    Brightness(Option<u8>),
+    /// an ejectable drive plugged in (`added`) or gone
+    Drive { letter: char, label: String, added: bool },
+    Batteries(Vec<Device>),
+    /// the bottom-edge hot zone, from edge.rs
+    Hot(bool),
+    /// what Claude Code is doing (claude.rs); None = nothing
+    Claude(Option<crate::claude::Status>),
+    /// a game came to the front: the "Modo Omega" pill (anim.rs)
+    Omega,
+    /// settings.json changed (the customization panel saved)
+    Settings,
+    /// apps' badges (badges.rs): lowercase AUMID -> count, "" = a dot
+    Badges(std::collections::HashMap<String, String>),
+}
+
+static OUT: OnceLock<(Mutex<Sender<Msg>>, fn())> = OnceLock::new();
+/// one message to the dock (its UI thread is woken)
+pub fn say(m: Msg) {
+    if let Some((tx, wake)) = OUT.get() {
+        if tx.lock().map(|t| t.send(m).is_ok()).unwrap_or(false) { wake(); }
+    }
+}
+
+/// an auto-reset event (the C# AutoResetEvent): set() wakes one wait; wait() is true when set, false on timeout
+pub struct Wake { m: Mutex<bool>, c: Condvar }
+impl Wake {
+    pub const fn new() -> Wake { Wake { m: Mutex::new(false), c: Condvar::new() } }
+    pub fn set(&self) { if let Ok(mut g) = self.m.lock() { *g = true; self.c.notify_one(); } }
+    pub fn wait(&self, ms: u64) -> bool {
+        let Ok(g) = self.m.lock() else { return false };
+        let Ok((mut g, _)) = self.c.wait_timeout_while(g, Duration::from_millis(ms), |set| !*set) else { return false };
+        std::mem::replace(&mut *g, false)
+    }
+}
+
+/// "refresh": every state otherwise sent only on change goes out again
+pub static RESEND_MAIN: AtomicBool = AtomicBool::new(false);
+static MAIN_WAKE: Wake = Wake::new();
+/// a device came or went: batteries are re-read at this time (ms since START), 0 = nothing pending
+pub static DEV_DUE: AtomicU64 = AtomicU64::new(0);
+static START: OnceLock<Instant> = OnceLock::new();
+pub fn now_ms() -> u64 { START.get_or_init(Instant::now).elapsed().as_millis() as u64 }
+
+pub struct Agent { cmds: Sender<String> }
+
+impl Agent {
+    /// Starts every watcher; messages go to `tx`, then `wake` posts to the dock's UI thread.
+    pub fn start(tx: Sender<Msg>, wake: fn()) -> Agent {
+        let _ = OUT.set((Mutex::new(tx), wake));
+        now_ms();
+        crate::agent_win::start();
+        crate::claude::watch();
+        watch_settings();
+        crate::badges::watch();
+        let (ctx, crx) = channel::<String>();
+        // commands run here, never on the UI thread: some wait on the shell (jump lists, shortcuts, launching)
+        spawn("agent-cmd", move || {
+            crate::agent_win::com_init(true);
+            for cmd in crx { run(cmd.trim()); }
+        });
+        spawn("agent-main", main_loop);
+        Agent { cmds: ctx }
+    }
+    /// One command line, as the old agent read them from stdin.
+    pub fn send(&mut self, cmd: &str) { let _ = self.cmds.send(cmd.to_string()); }
+}
+// the dock closing: never leave Windows without its animations/transparency (performance mode applied during a game)
+impl Drop for Agent { fn drop(&mut self) { crate::agent_win::perf_restore(); } }
+
+/// settings.json written by the panel: one change notification on %USERPROFILE%\.omega (the folder), then a look at the
+/// file's time; the dock redraws, the agent's own readers pick the new values up by themselves (settings.rs re-reads)
+fn watch_settings() {
+    spawn("settings-watch", || unsafe {
+        use windows::Win32::Foundation::WAIT_OBJECT_0;
+        use windows::Win32::Storage::FileSystem::*;
+        use windows::Win32::System::Threading::WaitForSingleObject;
+        let dir = crate::settings::path().parent().map(|d| d.to_path_buf()).unwrap_or_default();
+        let Ok(h) = FindFirstChangeNotificationW(&windows::core::HSTRING::from(dir.to_string_lossy().as_ref()), false, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME) else { return };
+        let stamp = || std::fs::metadata(crate::settings::path()).and_then(|m| m.modified()).ok();
+        let mut last = stamp();
+        say(Msg::Settings); // the values in force at start (hot zone, magnification)
+        loop {
+            if WaitForSingleObject(h, u32::MAX) == WAIT_OBJECT_0 {
+                std::thread::sleep(Duration::from_millis(60));
+                let now = stamp();
+                if now != last { last = now; crate::settings::reload(); say(Msg::Settings); }
+                if FindNextChangeNotification(h).is_err() { return; }
+            }
+        }
+    });
+}
+
+pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) { let _ = std::thread::Builder::new().name(name.into()).spawn(f); }
+
+/// Once a second: performance mode, the audio-output habits, drives, the Recycle Bin, RAM/GPU alerts, batteries.
+fn main_loop() {
+    use crate::{agent_sys as s, agent_win as w};
+    w::com_init(false);
+    w::perf_restore(); // values left behind by a run that was killed while a game was open
+    s::toast_register();
+    let mut perf = w::PerfState::default();
+    let (mut tick, mut force, mut next_batt) = (0u32, true, 0u64);
+    loop {
+        if RESEND_MAIN.swap(false, Relaxed) { perf.announced = false; s::trash_resend(); }
+        w::perf_tick(&mut perf);
+        s::habit_tick();
+        s::check_drives();
+        if tick % 3 == 0 && !perf.game { s::check_trash(); }
+        s::check_events();
+        tick = tick.wrapping_add(1);
+        let due = DEV_DUE.load(Relaxed);
+        let dev_due = due != 0 && now_ms() >= due;
+        if dev_due { let _ = DEV_DUE.compare_exchange(due, 0, Relaxed, Relaxed); }
+        if force || dev_due || now_ms() >= next_batt {
+            if !w::FULLSCREEN.load(Relaxed) && !perf.on { say(Msg::Batteries(s::batteries())); } // no device I/O while gaming
+            next_batt = now_ms() + 30_000;
+        }
+        force = MAIN_WAKE.wait(1000);
+    }
+}
+
+fn arg<'a>(cmd: &'a str, verb: &str, max: usize) -> Option<&'a str> {
+    if cmd.len() >= max { return None; }
+    cmd.strip_prefix(verb)?.strip_prefix(' ')
+}
+fn letter(s: &str) -> Option<char> { let c = s.chars().next()?; (s.len() == 1 && c.is_ascii_uppercase()).then_some(c) }
+
+/// the old agent's commands (OmegaBattery.cs Watch), minus Zebar's place/region/raise
+pub fn run(cmd: &str) {
+    use crate::{agent_sys as s, agent_win as w};
+    match cmd {
+        "refresh" => { w::refresh(); RESEND_MAIN.store(true, Relaxed); MAIN_WAKE.set(); }
+        "nohot" | "noart" => {} // the dock owns the hot zone and the album art since 2026-12-04
+        "quick" => w::win_key(0x41),
+        "notif" => w::win_key(0x4E),
+        "showdesktop" => w::win_key(0x44),
+        "startmenu" => w::start_menu(),
+        "mediaapp" => w::media_app(),
+        "habitundo" => s::habit_undo(),
+        "trashopen" => w::shell_open("explorer.exe", Some("shell:RecycleBinFolder"), None),
+        "trashempty" => s::trash_empty(),
+        "taskmgr" => w::shell_open("taskmgr.exe", None, None),
+        _ => {
+            if let Some(a) = arg(cmd, "activate", 40) { w::activate(a, true) }
+            else if let Some(a) = arg(cmd, "focus", 40) { w::activate(a, false) }
+            else if let Some(a) = arg(cmd, "launch", 20) { w::launch_pin(a) }
+            else if let Some(a) = arg(cmd, "menu", 500) { w::menu_for(a) }
+            else if let Some(a) = arg(cmd, "jl", 10) { w::run_jump(a) }
+            else if let Some(a) = arg(cmd, "open", 500) { w::open_new(a, false) }
+            else if let Some(a) = arg(cmd, "runas", 500) { w::open_new(a, true) }
+            else if let Some(a) = arg(cmd, "close", 500) { w::close_app(a) }
+            else if let Some(a) = arg(cmd, "pin", 500) { w::pin_app(a, true) }
+            else if let Some(a) = arg(cmd, "unpin", 500) { w::pin_app(a, false) }
+            else if let Some(a) = arg(cmd, "order", 400) { w::set_order(a) }
+            else if let Some(a) = arg(cmd, "dropopen", 2000) { w::drop_open(a) }
+            else if let Some(a) = arg(cmd, "preview", 600) { w::preview_cmd(a) }
+            else if let Some(a) = arg(cmd, "brightness", 20) { s::brightness_cmd(a) }
+            else if let Some(a) = arg(cmd, "audioout", 200) { s::set_audio_output(a); }
+            else if let Some(a) = arg(cmd, "trash", 2000) { s::trash_path(a) }
+            else if let Some(a) = arg(cmd, "toast", 500) { let (t, b) = a.split_once('\t').unwrap_or((a, "")); s::toast(t, b) }
+            else if let Some(l) = arg(cmd, "eject", 8).and_then(letter) { s::eject(l) }
+            else if let Some(l) = arg(cmd, "opendrive", 12).and_then(letter) { s::open_drive(l) }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn commands_parse_like_the_old_agent() {
+        assert_eq!(arg("activate 1234", "activate", 40), Some("1234"));
+        assert_eq!(arg("activatex 1", "activate", 40), None);
+        assert_eq!(arg("pin opera", "pin", 500), Some("opera"));
+        assert_eq!(arg("pin opera", "pinx", 500), None);
+        assert_eq!(arg(&format!("menu {}", "x".repeat(600)), "menu", 500), None); // the C# length caps
+        assert_eq!(arg("eject E", "eject", 8).and_then(letter), Some('E'));
+        assert_eq!(arg("eject e", "eject", 8).and_then(letter), None);
+        assert_eq!(arg("opendrive EF", "opendrive", 12).and_then(letter), None);
+    }
+    #[test]
+    fn wake_is_auto_reset() {
+        let w = Wake::new();
+        assert!(!w.wait(1));
+        w.set();
+        assert!(w.wait(1) && !w.wait(1));
+    }
+}

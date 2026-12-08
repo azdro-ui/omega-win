@@ -1,0 +1,39 @@
+/* Omega design tokens — one visual language for the dock and menus (Nilesoft). */
+:root {
+  --pill: #000;
+  --pill-glass: rgba(0, 0, 0, 0.92);
+  --tile: rgba(255, 255, 255, 0.06);
+  --tile-hi: rgba(255, 255, 255, 0.1);
+  --stroke: rgba(255, 255, 255, 0.09);
+  --text: #f5f5f7;
+  --text-2: rgba(235, 235, 245, 0.58);
+  --text-3: rgba(235, 235, 245, 0.3);
+  /* Apple's dark system colours, used sparingly: white is the default, colour only carries meaning */
+  --blue: #0a84ff;    /* selection, progress */
+  --green: #30d158;   /* charging, back online */
+  --amber: #ff9f0a;   /* timer, warnings */
+  --red: #ff453a;     /* critical */
+  /* Control Center-like dark material: a 0.5 px hairline instead of a glow */
+  --material: rgba(28, 28, 30, 0.94);
+  --hairline: inset 0 0 0 0.5px rgba(255, 255, 255, 0.11);
+  --lift: 0 12px 32px -12px rgba(0, 0, 0, 0.7);
+  --ease-spring: cubic-bezier(0.3, 1.22, 0.5, 1);   /* Dynamic-Island-like morph: a soft, single overshoot */
+  --ease-out: cubic-bezier(0.32, 0.72, 0, 1);      /* Apple sheet curve: fast start, long gentle settle */
+  --t-morph: 520ms;
+  --font: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: transparent; overflow: hidden; height: 100%; }
+body { font: 500 13px/1.25 var(--font); color: var(--text); user-select: none; -webkit-font-smoothing: antialiased; }
+.num { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+button { all: unset; cursor: pointer; display: grid; place-items: center; }
+svg { display: block; }
+circle.track { fill: none; stroke: rgba(255, 255, 255, 0.12); }
+circle.val { fill: none; stroke: var(--c, var(--text)); stroke-linecap: round; transition: stroke-dashoffset 700ms var(--ease-out); }
+/* Continuous-curvature corners (WebView2 ≥ 139); older runtimes keep regular rounding. */
+@supports (corner-shape: squircle) { .squircle { corner-shape: squircle; } }
+
+/* Performance mode (a game or heavy app is running, set by omega-battery.exe): nothing moves. */
+.perf *, .perf *::before, .perf *::after { transition: none !important; animation: none !important; }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 1ms !important; animation: none !important; } }

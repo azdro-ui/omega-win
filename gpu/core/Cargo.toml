@@ -1,0 +1,15 @@
+[package]
+name = "omega-gpu"
+version = "2.0.0"
+edition = "2024"
+
+# Rust port of gpu\agent\OmegaGpu.cs (C#): same CLI, files, journals and rules, so either build can run (they share the
+# single-instance mutex). Win32 declared by hand in sys.rs, NVML/NVAPI loaded at run time in nv.rs: no dependencies.
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+panic = "unwind"

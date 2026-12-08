@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Instalar o Omega</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%208%208%22%20shape-rendering%3D%22crispEdges%22%3E%3Cpath%20fill%3D%22%233884FC%22%20d%3D%22M2%200h4v1h-4ZM1%201h6v1h-6ZM0%202h2v1h-2ZM6%202h2v1h-2ZM0%203h2v1h-2ZM6%203h2v1h-2ZM0%204h2v1h-2ZM6%204h2v1h-2ZM1%205h2v1h-2ZM5%205h2v1h-2ZM2%206h1v1h-1ZM5%206h1v1h-1ZM0%207h3v1h-3ZM5%207h3v1h-3Z%22/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #faf9f5; --panel: #ffffff; --ink: #141413; --ink-2: #5e5d59; --ink-3: #8e8b82; --line: #e8e6dc; --line-2: #f0eee6; --stage: #f0eee6;
+    --blue: #3884fc; --blue-ink: #1f5fcc; --blue-wash: rgba(56,132,252,.10); --blue-ring: rgba(56,132,252,.35); --ok: #2f8a5b; --bad: #c4452f;
+    --serif: "Tiempos Headline", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+    --sans: "Styrene A", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1f1e1d; --panel: #262624; --ink: #f0eee6; --ink-2: #b7b5ab; --ink-3: #8a877e; --line: #3a3936; --line-2: #2f2e2c; --stage: #191817; --blue-ink: #8fbcff; --blue-wash: rgba(56,132,252,.16); }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; display: flex; flex-direction: column; overflow: hidden; user-select: none; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 18px 28px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font: 600 18px var(--serif); }
+  .brand svg { width: 22px; height: 22px; }
+  .dots { display: flex; gap: 6px; align-items: center; color: var(--ink-3); font-size: 12.5px; }
+  .dots i { width: 7px; height: 7px; border-radius: 2px; background: var(--line); display: inline-block; transition: background .3s, transform .3s; }
+  .dots i.on { background: var(--blue); transform: scale(1.25); }
+  .dots i.done { background: var(--blue); opacity: .45; }
+  main { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 14px 28px 0; min-height: 0; }
+  .stage { position: relative; width: 100%; max-width: 640px; border-radius: 18px; background: var(--stage); border: 1px solid var(--line); display: grid; place-items: center; padding: 14px 0 6px; flex: none; }
+  canvas { width: 432px; height: 216px; image-rendering: pixelated; cursor: pointer; }
+  .bubble { position: relative; margin: 14px auto 0; max-width: 560px; min-height: 52px; padding: 12px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; font: 500 16.5px/1.45 var(--serif); text-align: center; color: var(--ink); flex: none; }
+  .bubble::before { content: ""; position: absolute; top: -8px; left: 50%; width: 14px; height: 14px; background: var(--panel); border-left: 1px solid var(--line); border-top: 1px solid var(--line); transform: translateX(-50%) rotate(45deg); }
+  .bubble .caret { display: inline-block; width: .5ch; animation: blink 1s steps(1) infinite; color: var(--blue); }
+  @keyframes blink { 50% { opacity: 0; } }
+  .screen { width: 100%; max-width: 640px; margin-top: 16px; flex: 1; min-height: 0; overflow: auto; display: none; animation: rise .45s cubic-bezier(.2,1,.3,1); }
+  .screen.on { display: block; }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+  h1 { font: 500 30px/1.15 var(--serif); letter-spacing: -.02em; margin: 0 0 6px; text-align: center; }
+  p.sub { color: var(--ink-2); text-align: center; margin: 0 auto; max-width: 520px; }
+  .comps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .comp { position: relative; text-align: left; border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 13px 14px 13px 46px; cursor: pointer; font: inherit; color: inherit; transition: border-color .2s, box-shadow .2s, transform .15s; }
+  .comp:hover { border-color: var(--ink-3); }
+  .comp:active { transform: scale(.99); }
+  .comp:focus-visible { outline: none; box-shadow: 0 0 0 4px var(--blue-ring); }
+  .comp b { display: block; font-weight: 600; }
+  .comp small { display: block; color: var(--ink-2); font-size: 13px; line-height: 1.4; margin-top: 2px; }
+  .comp .box { position: absolute; left: 14px; top: 15px; width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--ink-3); display: grid; place-items: center; transition: .2s; }
+  .comp[aria-checked="true"] { border-color: var(--blue); background: linear-gradient(var(--blue-wash), var(--blue-wash)), var(--panel); }
+  .comp[aria-checked="true"] .box { background: var(--blue); border-color: var(--blue); }
+  .comp[aria-checked="true"] .box::after { content: ""; width: 9px; height: 5px; border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: translateY(-1px) rotate(-45deg); }
+  .comp .tag { display: inline-block; margin-top: 6px; font-size: 11.5px; font-weight: 600; color: var(--blue-ink); background: var(--blue-wash); border-radius: 6px; padding: 1px 7px; }
+  .comp[disabled] { opacity: .5; cursor: not-allowed; }
+  .comp[disabled] .tag { color: var(--ink-3); background: var(--line-2); }
+  .steps { list-style: none; margin: 0 auto; padding: 0; max-width: 420px; }
+  .steps li { display: flex; align-items: center; gap: 12px; padding: 7px 4px; color: var(--ink-3); transition: color .3s; }
+  .steps li .st { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--line); flex: none; display: grid; place-items: center; font-size: 12px; transition: .3s; }
+  .steps li.run { color: var(--ink); font-weight: 600; }
+  .steps li.run .st { border-color: var(--blue); border-top-color: transparent; animation: spin .8s linear infinite; }
+  .steps li.done { color: var(--ink-2); }
+  .steps li.done .st { background: var(--blue); border-color: var(--blue); color: #fff; animation: pop .35s cubic-bezier(.3,1.6,.5,1); }
+  .steps li.err .st { background: var(--bad); border-color: var(--bad); color: #fff; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pop { from { transform: scale(.4); } }
+  .bar { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; max-width: 420px; margin: 14px auto 0; }
+  .bar i { height: 8px; border-radius: 2px; background: var(--line); transition: background .25s; }
+  .bar i.on { background: var(--blue); }
+  footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 28px 20px; }
+  footer .note { color: var(--ink-3); font-size: 12.5px; }
+  .btn { font: 600 14.5px var(--sans); border-radius: 11px; padding: 10px 20px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; transition: .15s; }
+  .btn:hover { border-color: var(--ink-3); }
+  .btn.pri { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .btn.pri:hover { background: var(--blue-ink); border-color: var(--blue-ink); }
+  .btn:focus-visible { outline: none; box-shadow: 0 0 0 4px var(--blue-ring); }
+  .btn[disabled] { opacity: .45; cursor: default; }
+  pre.log { white-space: pre-wrap; font: 12px/1.45 "Cascadia Code", Consolas, monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; max-height: 150px; overflow: auto; color: var(--ink-2); user-select: text; }
+  .demo { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); font-size: 11.5px; font-weight: 600; color: var(--blue-ink); background: var(--blue-wash); padding: 2px 10px; border-radius: 99px; display: none; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="demo" id="demo">modo de ensaio: nada será instalado</div>
+<header>
+  <div class="brand"><svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="#3884FC" d="M2 0h4v1h-4ZM1 1h6v1h-6ZM0 2h2v1h-2ZM6 2h2v1h-2ZM0 3h2v1h-2ZM6 3h2v1h-2ZM0 4h2v1h-2ZM6 4h2v1h-2ZM1 5h2v1h-2ZM5 5h2v1h-2ZM2 6h1v1h-1ZM5 6h1v1h-1ZM0 7h3v1h-3ZM5 7h3v1h-3Z"/></svg>Omega</div>
+  <div class="dots" aria-hidden="true"><i id="d0"></i><i id="d1"></i><i id="d2"></i><i id="d3"></i></div>
+</header>
+<main>
+  <div class="stage"><canvas id="cv" width="432" height="216" aria-label="Omeguinha, o mascote do Omega"></canvas></div>
+  <div class="bubble" role="status" aria-live="polite"><span id="say"></span><span class="caret">▍</span></div>
+
+  <section class="screen on" id="s-welcome">
+    <h1 id="w-title">Seu Windows, mais leve.</h1>
+    <p class="sub" id="w-sub">O Omega troca a barra de tarefas por um dock vivo, cuida da memória enquanto você usa o PC e prepara tudo para os seus jogos.</p>
+    <div class="comps" id="opts" role="group" aria-label="Opções" hidden style="margin-top:16px"></div>
+  </section>
+
+  <section class="screen" id="s-choose">
+    <div class="comps" id="comps" role="group" aria-label="Componentes"></div>
+  </section>
+
+  <section class="screen" id="s-install">
+    <ul class="steps" id="steps"></ul>
+    <div class="bar" id="bar"></div>
+  </section>
+
+  <section class="screen" id="s-done">
+    <h1 id="done-title">Tudo pronto.</h1>
+    <p class="sub" id="done-sub">O Omega já está rodando. Tudo pode ser ajustado no painel de personalização, quando quiser.</p>
+    <pre class="log" id="log" hidden></pre>
+  </section>
+</main>
+<footer>
+  <span class="note" id="note">Leva menos de um minuto.</span>
+  <div style="display:flex;gap:10px">
+    <button class="btn" id="back" hidden>Voltar</button>
+    <button class="btn pri" id="next">Vamos lá</button>
+  </div>
+</footer>
+
+<script>
+const TOKEN = "__TOKEN__";
+const $ = (id) => document.getElementById(id);
+const api = (path, body) => fetch(path, { method: body === undefined ? "GET" : "POST", headers: { "X-Omega-Token": TOKEN }, body: body === undefined ? undefined : JSON.stringify(body) }).then((r) => r.json());
+
+/* =====================================================================================================================
+   Omeguinha: the logo's pixel Ω with eyes. Pixel art at 12 frames a second on a 54 x 27 grid of 8 px cells.
+   ===================================================================================================================== */
+const cv = $("cv"), g = cv.getContext("2d");
+const GW = 54, GH = 27, CELL = 8, GROUND = 23, MIDX = 27;
+const dpr = Math.max(1, Math.round(window.devicePixelRatio || 1));
+cv.width = GW * CELL * dpr; cv.height = GH * CELL * dpr;
+const C = { blue: "#3884FC", ink: "#1F1A18", white: "#F5F5F7", clay: "#D97757", kraft: "#D4A27F", ivory: "#F0EEE6", green: "#4CC38A", amber: "#FFB020", sky: "#8FBCFF", slate: "#5A5A60", dark: "#26262A", deck: "#8E8E93", pcb: "#2E8B57", pcb2: "#1F6B42", gold: "#D4AF37", ground: "rgba(120,116,106,.28)" };
+const px = (x, y, c) => { if (x < 0 || y < 0 || x >= GW || y >= GH || !c) return; g.fillStyle = c; g.fillRect(x * CELL * dpr, y * CELL * dpr, CELL * dpr, CELL * dpr); };
+const rect = (x, y, w, h, c) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) px(x + i, y + j, c); };
+const sprite = (x, y, rows, pal) => rows.forEach((r, j) => [...r].forEach((ch, i) => { if (ch !== "." && ch !== " ") px(x + i, y + j, pal(ch)); }));
+const GL = { "?": ["##.", "..#", ".#.", "...", ".#."], "!": ["#", "#", "#", ".", "#"], "V": ["....#", "...#.", "#.#..", ".#...", "....."], "+": ["...", ".#.", "###", ".#.", "..."], "z": ["###", "..#", ".#.", "#..", "###"] };
+const glyph = (x, y, ch, c) => sprite(x, y, GL[ch], () => c);
+
+const SHAPES = {
+  n: ["..####..", ".#e##e#.", "##....##", "##....##", "##....##", ".##..##.", "..#..#..", "###..###"],
+  sq: ["..######..", ".##e##e##.", "###....###", "###....###", ".###..###.", "..##..##..", "####..####"],
+  st: ["..###..", ".#e#e#.", "##...##", "##...##", "##...##", "##...##", ".##.##.", "..#.#..", "##...##"],
+};
+/** Omeguinha with its feet at (cx, ground). o: { shape, look, up, blink, happy, sad, headset (rows above, 0 = on), color } */
+function omega(cx, ground, o = {}) {
+  const rows = SHAPES[o.shape || "n"], w = rows[0].length, x = cx - (w >> 1), y = ground - rows.length;
+  sprite(x, y, rows, () => o.color || C.blue);
+  const look = o.look || 0;
+  rows.forEach((r, j) => [...r].forEach((ch, i) => {
+    if (ch !== "e") return;
+    const ex = x + i, ey = y + j;
+    if (o.blink) { px(ex, ey, C.ink); return; }
+    if (o.happy) { px(ex + look, ey - 1, C.ink); return; }   // ^ ^
+    px(ex + look, ey - 1, C.white); px(ex + look, ey, C.white);
+    px(ex + look, o.up ? ey - 1 : ey, C.ink);
+  }));
+  if (o.sad) { px(x + w, y + 1, C.sky); px(x + w, y + 2, C.sky); }   // a sweat drop
+  if (o.headset !== undefined && o.headset !== null) {
+    const t = y - 1 + Math.round(o.headset);
+    rect(x + 1, t, w - 2, 1, C.slate); px(x, t + 1, C.slate); px(x + w - 1, t + 1, C.slate);
+    rect(x - 1, t + 2, 2, 3, C.ink); rect(x + w - 1, t + 2, 2, 3, C.ink); px(x - 1, t + 3, C.green); px(x + w, t + 3, C.green);
+  }
+  return { x, y, w, h: rows.length };
+}
+const hop = (p, h) => -Math.round(4 * p * (1 - p) * h);
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const prog = (t, a, b) => clamp01((t - a) / (b - a));
+const easeOut = (p) => 1 - Math.pow(1 - p, 3), easeIn = (p) => p * p * p;
+const lerp = (a, b, p) => Math.round(a + (b - a) * p);
+
+// ---- props
+function dockPill(x, y, len, lit) {
+  rect(x + 1, y, len - 2, 1, C.dark); rect(x, y + 1, len, 2, C.dark); rect(x + 1, y + 3, len - 2, 1, C.dark);
+  if (!lit) return;
+  const icons = [C.blue, C.clay, C.ivory, C.green, C.kraft, C.sky];
+  for (let i = 0; i < icons.length && 2 + i * 3 < len - 2; i++) rect(x + 2 + i * 3, y + 1, 2, 2, icons[i]);
+}
+function ram(x, y, len) {
+  rect(x, y, len, 3, C.pcb); rect(x, y + 3, len, 1, C.pcb2);
+  for (let i = 0; i < len; i += 2) px(x + i, y + 3, C.gold);
+  for (let i = 0; i < 5; i++) rect(x + 1 + Math.round((len - 4) * i / 4), y, 2, 2, C.ink);
+}
+function clawd(x, ground, step, waveUp) {   // Claude Code's little creature, half size, clay
+  const y = ground - 3;
+  rect(x, y, 6, 2, C.clay); px(x + 1, y, C.ink); px(x + 4, y, C.ink);
+  px(x - 1, waveUp ? y - 1 : y + 1, C.clay); px(x + 6, y + 1, C.clay);
+  for (const lx of step ? [x + 1, x + 4] : [x, x + 5]) px(lx, y + 2, C.clay);
+}
+function shield(x, y, col, check) {
+  sprite(x, y, [".#####.", "#######", "#######", "#######", ".#####.", ".#####.", "..###..", "...#..."], () => col);
+  if (check) sprite(x + 1, y + 2, ["....#", "...#.", "#.#..", ".#..."], () => C.white);
+}
+function appWindow(x, y, frozen) {
+  rect(x, y, 9, 7, frozen ? "#BFD8FF" : C.deck); rect(x, y, 9, 1, frozen ? C.sky : C.slate);
+  rect(x + 1, y + 2, 7, 4, frozen ? "#E6F0FF" : C.white);
+  if (frozen) { px(x + 4, y + 3, C.blue); px(x + 3, y + 4, C.blue); px(x + 5, y + 4, C.blue); px(x + 4, y + 5, C.blue); px(x + 4, y + 4, C.white); }
+}
+function folder(x, y) {   // Rusty Files: a folder with its orange tab
+  sprite(x, y, ["###.....", "########", "########", "########", "########"], (ch) => ch && "#FF6A1A");
+  rect(x + 1, y + 2, 6, 2, "#FF8A3D");
+}
+function dust(cx, ground, p) {   // two puffs drifting out
+  if (p <= 0 || p >= 1) return;
+  const d = lerp(2, 6, p);
+  for (const s of [-1, 1]) { px(cx + s * d, ground - 1, C.deck); if (p < .6) px(cx + s * (d + 1), ground - 2, C.deck); }
+}
+
+/* ---- scenes: each draws one frame at t seconds and moves Omeguinha */
+let mouseLook = 0, poke = -9, pokeLine = 0;
+const base = { headset: null };   // the headset stays on once the GPU step put it there
+function idle(t, extra = {}) {
+  const pk = t - poke, jump = pk < .5 ? hop(pk / .5, 4) : 0;
+  const shape = pk < .08 ? "sq" : pk < .3 ? "st" : "n";
+  omega(MIDX, GROUND + jump, { look: mouseLook, blink: (t % 3.7) > 3.58, headset: base.headset, shape, ...extra });
+}
+const SCENES = {
+  intro(t) {
+    if (t < .2) return;
+    const fall = prog(t, .2, .75), y = lerp(-2, GROUND, easeIn(fall));
+    const shape = t < .55 ? "n" : t < .75 ? "st" : t < .86 ? "sq" : t < .95 ? "st" : "n";
+    const h = t > 1.5 && t < 2.0 ? hop(prog(t, 1.5, 2.0), 3) : t > 2.05 && t < 2.45 ? hop(prog(t, 2.05, 2.45), 2) : 0;
+    omega(MIDX, (t < .86 ? y : GROUND) + h, { shape, blink: t > 3.1 && t < 3.2, happy: t > 1.5 && t < 2.5, look: t > 2.6 ? mouseLook : 0 });
+    if (t > .75 && t < 1.0) dust(MIDX, GROUND, prog(t, .75, 1.0));
+    if (t > 2.6) { SCENE.name = "idle"; }
+  },
+  idle(t) { idle(t); },
+  happy(t) { const p = prog(t, 0, .55); omega(MIDX, GROUND + hop(p, 4), { shape: p < .1 ? "sq" : p < .5 ? "st" : "n", happy: true, headset: base.headset }); if (t > .6) SCENE.name = "idle"; },
+  aw(t) { omega(MIDX, GROUND, { shape: t < .45 ? "sq" : "n", look: 0, sad: t < .9, headset: base.headset }); if (t > 1) SCENE.name = "idle"; },
+  prep(t) {   // busy: hopping in place, dust flying, "..." thinking
+    const c = t % .9, p = prog(c, 0, .5);
+    omega(MIDX, GROUND + hop(p, 2), { shape: p < .1 ? "sq" : "n", look: Math.floor(t * 2) % 2 ? 1 : -1, headset: base.headset });
+    dust(MIDX, GROUND, prog(c, .45, .9));
+    for (let i = 0; i < 3; i++) if ((t * 3) % 3 >= i) px(MIDX + 6 + i * 2, GROUND - 10, C.deck);
+  },
+  dock(t) {   // pushes the dock pill in from the right, then it lights up
+    const c = Math.min(t, 2.4), push = easeOut(prog(c, .1, 1.6));
+    const px0 = lerp(GW + 1, MIDX + 6, push), walk = Math.floor(t * 6) % 2;
+    omega(lerp(GW - 4, MIDX - 7, push) + 0, GROUND + (push < 1 ? -walk : 0), { look: 1, shape: push < 1 && walk ? "st" : "n", headset: base.headset, happy: t > 1.8 });
+    dockPill(px0, GROUND - 4, 18, t > 1.7);
+    if (t > 1.8 && t < 2.3) glyph(MIDX + 13, GROUND - 11, "V", C.green);
+  },
+  ram(t) {   // the RAM stick slides in; two stomps squeeze it; freed bits fly out
+    const c = t % 3.2, slide = easeOut(prog(c, 0, .5));
+    const len = c < 1.5 ? 22 : c < 2.1 ? 16 : 11, rx = lerp(GW + 2, MIDX - (len >> 1), slide);
+    ram(rx, GROUND - 4, len);
+    let ox = MIDX - 12, oy = GROUND, shape = "n";
+    if (c > .55 && c < 1.0) { const p = prog(c, .55, 1.0); ox = lerp(MIDX - 12, MIDX, p); oy = lerp(GROUND, GROUND - 4, p) + hop(p, 7); shape = p < .15 ? "sq" : "st"; }
+    else if (c >= 1.0) { ox = MIDX; oy = GROUND - 4; const p2 = prog(c, 1.6, 2.0); if (c < 1.15 || (c > 2.0 && c < 2.15)) shape = "sq"; else if (c > 1.6 && c < 2.0) { oy += hop(p2, 4); shape = "st"; } }
+    omega(ox, oy, { shape, look: 1, happy: c > 2.3, headset: base.headset });
+    for (const at of [1.0, 2.0]) { const f = prog(c, at, at + .7); if (f > 0 && f < 1) for (const s of [-1, 1]) glyph(MIDX + s * lerp(5, 14, f) - 1, GROUND - 6 - lerp(0, 7, easeOut(f)), "+", s < 0 ? C.sky : C.white); }
+  },
+  claude(t) {   // Claude's creature trots in and waves; they hop together
+    const walk = easeOut(prog(t, 0, 1.4)), cx = lerp(GW + 2, MIDX + 9, walk);
+    clawd(cx, GROUND, Math.floor(t * 8) % 2, t > 1.4 && Math.floor(t * 4) % 2);
+    const h = t > 1.5 ? hop(prog((t - 1.5) % .8, 0, .5), 3) : 0;
+    omega(MIDX - 4, GROUND + h, { look: 1, happy: t > 1.5, headset: base.headset });
+  },
+  uac(t) {   // waiting for Windows' permission: a shield above, eyes up, a "?"
+    const s = easeOut(prog(t, 0, .4));
+    shield(MIDX - 3, lerp(GROUND - 6, 3, s), C.slate, false);
+    omega(MIDX, GROUND, { up: true, look: 0, blink: (t % 2.9) > 2.78, headset: base.headset });
+    if (Math.floor(t * 2) % 2) glyph(MIDX + 6, 4, "?", C.amber);
+  },
+  gpu(t) {   // the headset drops onto its head; the lights blink
+    const d = t < .25 ? null : lerp(-6, 0, easeOut(prog(t, .25, .75)));
+    if (t >= .75) base.headset = 0;
+    shield(MIDX + 9, 3, C.green, true);
+    omega(MIDX, GROUND + (t > .8 && t < 1.2 ? hop(prog(t, .8, 1.2), 3) : 0), { headset: base.headset ?? d, happy: t > .8, look: 0 });
+  },
+  console(t) {   // a background app gets frozen solid (paused for the game), Omeguinha gives a satisfied nod
+    const f = t > 1.0;
+    appWindow(MIDX + 7, GROUND - 9, f);
+    if (t > .5 && t < 1.0) for (let i = 0; i < 4; i++) px(MIDX + 6 + Math.round(((t - .5) * 18 + i * 3) % 10), GROUND - 10 + (i % 3) * 3, C.sky);
+    if (f && Math.floor(t * 2) % 2) glyph(MIDX + 17, GROUND - 13, "z", C.sky);
+    omega(MIDX - 5, GROUND + (t > 1.1 && t < 1.4 ? hop(prog(t, 1.1, 1.4), 2) : 0), { look: 1, headset: base.headset, happy: f });
+  },
+  rustyfiles(t) {   // a folder falls from the sky; Omeguinha looks up, catches it on its head and bounces with it
+    const land = t >= .85, h = t > 1.3 ? hop(prog((t - 1.3) % .7, 0, .45), 3) : 0;
+    const o = omega(MIDX, GROUND + h, { shape: t > .85 && t < 1.0 ? "sq" : "n", up: !land, happy: t > 1.3, headset: base.headset });
+    if (t > .2) folder(MIDX - 4, land ? o.y - 5 : lerp(-6, GROUND - 13, easeIn(prog(t, .2, .85))));
+    if (t > 1.4 && Math.floor(t * 3) % 2) glyph(MIDX + 7, GROUND - 15, "+", C.amber);
+  },
+  visual(t) {   // a light, square window; Omeguinha walks past it with a brush: it turns dark, blue title, round corners
+    const wx = MIDX + 2, wy = GROUND - 10, W = 14, H = 8;
+    const ox = t < .5 ? lerp(MIDX - 10, wx - 6, prog(t, 0, .5)) : t < 1.9 ? lerp(wx - 6, wx + W - 5, prog(t, .5, 1.9)) : lerp(wx + W - 5, MIDX - 9, easeOut(prog(t, 1.9, 2.4)));
+    const round = t >= 1.9, bx = ox + 5, done = round ? W : Math.max(0, Math.min(W, bx - wx));   // once painted it stays painted
+    for (let i = 0; i < W; i++) for (let j = 0; j < H; j++) {
+      if (round && (i === 0 || i === W - 1) && (j === 0 || j === H - 1)) continue;
+      px(wx + i, wy + j, i < done ? (j === 0 ? C.blue : C.dark) : (j === 0 ? C.deck : C.ivory));
+    }
+    const moving = t < 2.4, walk = Math.floor(t * 6) % 2;
+    if (t < 1.9) { for (let j = 5; j <= 8; j++) px(bx, GROUND - j, C.kraft); px(bx, GROUND - 9, C.blue); px(bx, GROUND - 10, C.blue); }
+    omega(ox, GROUND - (moving ? walk : 0) + (t > 2.5 ? hop(prog((t - 2.5) % .8, 0, .45), 3) : 0), { look: t < 1.9 ? 1 : -1, shape: moving && walk ? "st" : "n", happy: t > 2.4, headset: base.headset });
+    if (t > 2.0 && t < 2.6) glyph(wx + W, wy - 6, "V", C.green);
+  },
+  byeclaude(t) {   // uninstalling: Claude's creature waves goodbye and trots off
+    const go = easeIn(prog(t, .9, 2.2));
+    if (go < 1) clawd(lerp(MIDX + 9, GW + 2, go), GROUND, Math.floor(t * 8) % 2, t < .9 && Math.floor(t * 4) % 2);
+    omega(MIDX - 4, GROUND, { look: 1, sad: t > 2.2, headset: base.headset });
+  },
+  pack(t) {   // uninstalling: the dock's lights go out and Omeguinha pushes the pill off the stage
+    const reach = easeOut(prog(t, .4, 1.2)), off = easeIn(prog(t, 1.2, 2.0)), back = easeOut(prog(t, 2.2, 2.8));
+    const ox = t < 2.2 ? lerp(MIDX - 9, MIDX - 1, reach) : lerp(MIDX - 1, MIDX, back), walk = Math.floor(t * 6) % 2;
+    if (off < 1) dockPill(lerp(MIDX + 3, GW + 1, off), GROUND - 4, 18, t < .3);
+    omega(ox, GROUND - (reach > 0 && reach < 1 ? walk : 0), { look: 1, shape: reach > 0 && reach < 1 && walk ? "st" : "n", headset: base.headset });
+  },
+  bye(t) {   // all gone: two happy hops, then Omeguinha walks off the stage
+    if (t < 1.6) { const p = prog(t % .8, 0, .45); omega(MIDX, GROUND + hop(p, 3), { happy: true, shape: p < .1 ? "sq" : "n", headset: base.headset }); return; }
+    const go = easeIn(prog(t, 1.9, 3.4)), walk = Math.floor(t * 6) % 2;
+    if (go < 1) omega(lerp(MIDX, -6, go), GROUND - (go > 0 ? walk : 0), { look: -1, shape: go > 0 && walk ? "st" : "n", headset: base.headset });
+  },
+  party(t) {   // confetti and jumps
+    const c = t % .9, p = prog(c, 0, .55);
+    omega(MIDX, GROUND + hop(p, 6), { shape: p < .1 ? "sq" : p < .55 ? "st" : "n", happy: true, headset: base.headset });
+    const cols = [C.blue, C.clay, C.green, C.amber, C.sky, C.kraft];
+    for (let i = 0; i < 26; i++) {
+      const seed = (i * 7919) % 97, x = (seed * 13 + i * 5) % GW, sp = .7 + (seed % 5) * .18;
+      const y = Math.floor(((t * 9 * sp) + seed) % (GH + 4)) - 3;
+      px(x + (Math.floor(t * 4 + i) % 2), y, cols[i % cols.length]);
+    }
+  },
+  sad(t) { omega(MIDX, GROUND, { shape: "sq", sad: true, look: -1, headset: base.headset, blink: (t % 3.3) > 3.15 }); },
+};
+const SCENE = { name: "intro", t0: performance.now() };
+function setScene(n) { if (SCENE.name !== n) { SCENE.name = n; SCENE.t0 = performance.now(); } }
+function frame(now) {
+  const t = Math.floor((now - SCENE.t0) / 83) * 83 / 1000;   // 12 fps: whole pixels, sprite-like motion
+  g.clearRect(0, 0, cv.width, cv.height);
+  for (let x = 2; x < GW - 2; x++) px(x, GROUND, C.ground);
+  const name = SCENE.name;
+  (SCENES[name] || SCENES.idle)(t);
+  if (SCENE.name !== name) SCENE.t0 = now;   // a scene handed over to the next one
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+// eyes follow the cursor; a click is a poke
+document.addEventListener("mousemove", (e) => { const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * GW; mouseLook = x < MIDX - 3 ? -1 : x > MIDX + 3 ? 1 : 0; });
+const POKES = ["Ei! Isso faz cócegas.", "Oi de novo!", "Tô trabalhando aqui, hein.", "Ω!", "Pode clicar, eu aguento."];
+cv.addEventListener("click", () => { if (["idle", "happy", "aw"].includes(SCENE.name)) { poke = (performance.now() - SCENE.t0) / 1000; say(POKES[pokeLine++ % POKES.length]); } });
+
+/* ---- the speech bubble (typewriter) */
+let sayTimer = null;
+function say(text) {
+  clearInterval(sayTimer);
+  const el = $("say"); el.textContent = ""; let i = 0;
+  sayTimer = setInterval(() => { el.textContent = text.slice(0, ++i); if (i >= text.length) clearInterval(sayTimer); }, 22);
+}
+
+/* =====================================================================================================================
+   The flow: boas-vindas → componentes → instalação → pronto
+   ===================================================================================================================== */
+let INFO = null, chosen = new Set(), screen = "welcome";
+function show(id, dot) {
+  screen = id;
+  document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("on", s.id === "s-" + id));
+  [0, 1, 2, 3].forEach((i) => { $("d" + i).className = i < dot ? "done" : i === dot ? "on" : ""; });
+}
+async function boot() {
+  INFO = await api("/api/info");
+  if (INFO.demo) $("demo").style.display = "block";
+  INFO.components.forEach((c) => { if (c.available) chosen.add(c.id); });
+  show("welcome", 0);
+  if (UNINSTALL()) {
+    document.title = "Desinstalar o Omega";
+    $("demo").textContent = "modo de ensaio: nada será removido";
+    $("w-title").textContent = "Desinstalar o Omega-Win?";
+    $("w-sub").textContent = "O dock sai, a barra de tarefas do Windows volta, e a memória, a placa de vídeo e o visual voltam ao que eram antes do Omega.";
+    renderOpts();
+    $("next").textContent = "Desinstalar"; $("back").hidden = false; $("back").textContent = "Cancelar"; $("note").textContent = "O Windows vai pedir permissão uma vez.";
+    setTimeout(() => { setScene("aw"); say(`Ah${INFO.user ? ", " + INFO.user : ""}… vai me desinstalar? Tudo bem: eu deixo o Windows do jeitinho que estava.`); }, 2700);
+  } else {
+    setTimeout(() => say(`Oi${INFO.user ? ", " + INFO.user : ""}! Eu sou o Omeguinha. Vou instalar o Omega pra você.`), 900);
+  }
+  setInterval(() => api("/api/ping", {}).catch(() => {}), 3000);
+}
+const UNINSTALL = () => INFO && INFO.mode === "uninstall";
+// the uninstaller's two choices, as cards like the components
+const OPTS = [
+  { id: "tools", name: "Remover também as ferramentas", desc: "Windhawk, Nilesoft Shell e Rusty Files, que vieram com o Omega." },
+  { id: "purge", name: "Apagar minhas preferências", desc: "Configurações, ordem do dock e históricos da memória e dos jogos (~/.omega)." },
+];
+const opts = new Set();
+function renderOpts() {
+  const box = $("opts"); box.hidden = false;
+  box.replaceChildren(...OPTS.map((o) => {
+    const b = document.createElement("button");
+    b.className = "comp"; b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", "false");
+    b.innerHTML = "<span class=\"box\"></span><b></b><small></small>";
+    b.querySelector("b").textContent = o.name; b.querySelector("small").textContent = o.desc;
+    b.addEventListener("click", () => {
+      if (opts.has(o.id)) opts.delete(o.id); else opts.add(o.id);
+      b.setAttribute("aria-checked", opts.has(o.id));
+      setScene(opts.has(o.id) ? "aw" : "happy");
+      say(o.id === "tools" ? (opts.has(o.id) ? "As ferramentas vão junto comigo, então." : "Ok, as ferramentas ficam.") : (opts.has(o.id) ? "Apago tudo o que eu lembrava de você." : "Guardo suas preferências, caso você volte."));
+    });
+    return b;
+  }));
+}
+
+function renderComps() {
+  $("comps").replaceChildren(...INFO.components.map((c, i) => {
+    const b = document.createElement("button");
+    b.className = "comp"; b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", chosen.has(c.id)); if (!c.available) b.disabled = true;
+    b.innerHTML = `<span class="box"></span><b></b><small></small>${c.admin || !c.available ? '<span class="tag"></span>' : ""}`;
+    b.querySelector("b").textContent = c.name; b.querySelector("small").textContent = c.desc;
+    if (b.querySelector(".tag")) b.querySelector(".tag").textContent = !c.available ? c.why : "pede permissão do Windows";
+    b.addEventListener("mouseenter", () => { mouseLook = i % 2 ? 1 : -1; });
+    b.addEventListener("click", () => {
+      if (chosen.has(c.id)) { chosen.delete(c.id); setScene("aw"); say(`Tudo bem, fico sem ${c.name.toLowerCase()}.`); }
+      else { chosen.add(c.id); setScene("happy"); say(`Oba, ${c.name.toLowerCase()} também!`); }
+      b.setAttribute("aria-checked", chosen.has(c.id));
+      $("next").disabled = chosen.size === 0;
+    });
+    return b;
+  }));
+}
+
+const LINES = {
+  prep: "Separando as peças…",
+  dock: "Montando o seu dock novo…",
+  ram: "Agora uma apertadinha na memória!",
+  claude: "Chamando o Claude pra morar no dock.",
+  uac: "Preciso da sua permissão: o Windows vai perguntar.",
+  gpu: "Headset no lugar: a placa de vídeo é comigo.",
+  console: "Modo Console pronto pra hora do jogo.",
+  rustyfiles: "Buscando o Rusty Files no GitHub…",
+  visual: "Pintando o Windows com o azul do Omega…",
+  hooks: "Despedindo o Claude do dock…",
+  system: "Desmontando o dock e devolvendo a barra do Windows…",
+  tools: "Guardando as ferramentas na caixa…",
+  files: "Varrendo os últimos arquivos…",
+};
+// the uninstaller's steps borrow scenes; the admin steps show the permission scene while Windows asks
+const SCENE_OF = { hooks: "byeclaude", system: "pack", tools: "prep", files: "prep" };
+const ADMIN_STEPS = ["gpu", "console", "visual", "system"];
+const MIN_MS = 2300;   // every step gets its little scene, even when Windows is faster
+async function install() {
+  show("install", 2);
+  $("opts").hidden = true;
+  $("next").disabled = true; $("back").hidden = true; $("note").textContent = "Não feche esta janela.";
+  if (UNINSTALL()) await api("/api/uninstall", { tools: opts.has("tools"), purge: opts.has("purge") });
+  else await api("/api/install", { components: [...chosen] });
+  let cur = 0, since = performance.now(), lastScene = "";
+  const bar = $("bar"); bar.replaceChildren(...Array.from({ length: 24 }, () => document.createElement("i")));
+  const tick = async () => {
+    const s = await api("/api/status");
+    const steps = s.steps;
+    $("steps").replaceChildren(...steps.map((st, i) => {
+      const li = document.createElement("li");
+      const shownDone = i < cur;
+      li.className = shownDone ? (st.state === "error" ? "err" : "done") : i === cur ? "run" : "";
+      li.innerHTML = `<span class="st">${shownDone ? (st.state === "error" ? "✕" : "✓") : ""}</span><span></span>`;
+      li.lastChild.textContent = st.label;
+      return li;
+    }));
+    const step = steps[cur];
+    if (step) {
+      const name = ADMIN_STEPS.includes(step.id) && s.uac ? "uac" : SCENE_OF[step.id] || step.id;
+      if (name !== lastScene) { lastScene = name; setScene(name); say(LINES[name === "uac" ? "uac" : step.id] || ""); }
+      if ((step.state === "done" || step.state === "error") && performance.now() - since > MIN_MS) { cur++; since = performance.now(); }
+    }
+    const frac = steps.length ? Math.min(1, (cur + (step ? Math.min(1, (performance.now() - since) / MIN_MS) * .9 : 0)) / steps.length) : 0;
+    [...bar.children].forEach((b, i) => b.classList.toggle("on", i < Math.round(frac * 24)));
+    if (cur >= steps.length && s.finished) return done(steps, s.log);
+    setTimeout(tick, 250);
+  };
+  tick();
+}
+function done(steps, log) {
+  const bad = steps.filter((x) => x.state === "error");
+  show("done", 3);
+  $("back").hidden = true; $("next").disabled = false;
+  if (UNINSTALL()) {
+    $("note").textContent = "Você pode fechar esta janela.";
+    if (!bad.length) {
+      setScene("bye");
+      say("Foi bom enquanto durou. Até logo!");
+      $("done-title").textContent = "Omega-Win removido.";
+      $("done-sub").textContent = "O Windows voltou ao que era antes. Se mudar de ideia, é só rodar o instalador de novo.";
+      $("next").textContent = "Fechar"; $("next").onclick = quit;
+    } else {
+      setScene("sad");
+      say(`Ops… ${bad.map((x) => x.label.toLowerCase()).join(" e ")} não saiu direito.`);
+      $("done-title").textContent = "Quase lá.";
+      $("done-sub").textContent = "Parte do Omega não foi removida. Veja o que aconteceu abaixo e tente de novo.";
+      const l = $("log"); l.hidden = false; l.textContent = log || "Sem detalhes.";
+      $("next").textContent = "Tentar de novo"; $("next").onclick = () => install();
+      $("back").hidden = false; $("back").textContent = "Fechar"; $("back").onclick = quit;
+    }
+    return;
+  }
+  if (!bad.length) {
+    setScene("party");
+    say("Pronto! O Omega já está rodando. Dá uma olhada lá embaixo.");
+    $("next").textContent = "Abrir a personalização"; $("note").textContent = "Você pode fechar esta janela.";
+    $("next").onclick = () => { api("/api/open", {}); };
+    $("back").hidden = false; $("back").textContent = "Concluir"; $("back").onclick = quit;
+  } else {
+    setScene("sad");
+    say(`Ops… ${bad.map((x) => x.label.toLowerCase()).join(" e ")} não deu certo.`);
+    $("done-title").textContent = "Quase lá.";
+    $("done-sub").textContent = "O resto foi instalado. Veja o que aconteceu abaixo e tente de novo quando quiser.";
+    const l = $("log"); l.hidden = false; l.textContent = log || "Sem detalhes.";
+    $("next").textContent = "Tentar de novo"; $("next").onclick = () => { chosen = new Set(bad.map((x) => x.id)); install(); };
+    $("back").hidden = false; $("back").textContent = "Fechar"; $("back").onclick = quit;
+  }
+}
+function quit() { api("/api/quit", {}).finally(() => window.close()); }
+
+$("next").addEventListener("click", function first() {
+  if (screen === "welcome" && UNINSTALL()) {
+    $("next").removeEventListener("click", first); install();
+  } else if (screen === "welcome") {
+    renderComps(); show("choose", 1); setScene("happy"); say("Escolha o que você quer. Eu recomendo tudo, claro.");
+    $("next").textContent = "Instalar"; $("back").hidden = false; $("back").textContent = "Voltar";
+    $("note").textContent = "Windhawk, Nilesoft Shell e Rusty Files vêm das fontes oficiais, com as licenças deles. Tudo se ajusta depois no painel.";
+  } else if (screen === "choose") {
+    $("next").removeEventListener("click", first); install();
+  }
+});
+$("back").addEventListener("click", () => {
+  if (screen === "welcome" && UNINSTALL()) { quit(); return; }
+  if (screen === "choose") { show("welcome", 0); setScene("idle"); say("Sem pressa. Quando quiser, é só continuar."); $("next").textContent = "Vamos lá"; $("back").hidden = true; }
+});
+boot();
+</script>
+</body>
+</html>

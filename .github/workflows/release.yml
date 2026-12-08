@@ -1,0 +1,79 @@
+# Every push to main that changes the product builds Omega from source and publishes it as a GitHub Release
+# (v1.0.<build number>) with omega-setup.exe attached. Installed copies find it through the RAM engine's updater
+# (ram/core/src/updater.rs) and install it by themselves. Pushes that only touch docs don't publish anything.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**/*.md', 'brand/**', '.gitignore']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      OMEGA_VERSION: 1.0.${{ github.run_number }}
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: rustup update stable --no-self-update && rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            dock
+            ram/core
+            gpu/core
+            setup
+
+      # the installer embeds these three binaries (include_bytes! from <part>/bin)
+      - name: Dock, memory engine, GPU layer
+        shell: pwsh
+        run: |
+          $parts = @(
+            @{ dir = 'dock';     exe = 'omega-dock.exe'; bin = 'dock/bin' },
+            @{ dir = 'ram/core'; exe = 'omega-ram.exe';  bin = 'ram/core/bin' },
+            @{ dir = 'gpu/core'; exe = 'omega-gpu.exe';  bin = 'gpu/core/bin' }
+          )
+          foreach ($p in $parts) {
+            Push-Location $p.dir
+            cargo test --release
+            if ($LASTEXITCODE) { throw "tests failed: $($p.dir)" }
+            cargo build --release
+            if ($LASTEXITCODE) { throw "build failed: $($p.dir)" }
+            Pop-Location
+            New-Item -ItemType Directory -Force $p.bin | Out-Null
+            Copy-Item "$($p.dir)/target/release/$($p.exe)" $p.bin -Force
+          }
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          Push-Location setup
+          cargo test --release
+          if ($LASTEXITCODE) { throw 'installer tests failed' }
+          cargo build --release
+          if ($LASTEXITCODE) { throw 'installer build failed' }
+          Pop-Location
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item setup/target/release/omega-setup.exe dist/omega-setup.exe
+          (Get-FileHash dist/omega-setup.exe -Algorithm SHA256).Hash.ToLower() + '  omega-setup.exe' | Set-Content dist/omega-setup.exe.sha256 -Encoding ascii
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "v$env:OMEGA_VERSION"
+          $notes = "Omega $env:OMEGA_VERSION`n`nBaixe **omega-setup.exe** e abra. Quem já tem o Omega recebe esta versão sozinho (atualização automática)."
+          gh release create $v dist/omega-setup.exe dist/omega-setup.exe.sha256 --title "Omega $env:OMEGA_VERSION" --notes $notes --generate-notes --latest

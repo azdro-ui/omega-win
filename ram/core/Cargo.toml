@@ -1,0 +1,17 @@
+[package]
+name = "omega-ram"
+version = "2.0.0"
+edition = "2024"
+
+# Rust port of ram\engine (C#), same CLI, files and dashboard. Win32 is declared by hand in ffi.rs (as the C# did with
+# DllImport): no windows crate, fast builds with the GNU toolchain.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+# unwind, not abort: each policy runs under catch_unwind, like the C# try/catch per policy, so one bug never kills the engine
+panic = "unwind"

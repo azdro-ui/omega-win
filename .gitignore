@@ -1,0 +1,22 @@
+# build outputs (GitHub Actions builds every binary from source)
+target/
+bin/
+*.pdb
+
+# this machine's own data: registry/theme backups, benchmark and lab results, logs
+backup/
+backups/
+gpu/backup/
+gpu/results/
+perf/backup/
+perf/results/
+ram/lab/
+*.log
+*.etl
+
+# local tooling
+.claude/
+
+# binaries are built by CI; the only third-party one shipped is PresentMon (Intel, MIT)
+*.exe
+!gpu/tools/presentmon/*.exe

@@ -1,0 +1,1 @@
+zebar.mjs = zebar@3.3.1 (GPL-3.0, github.com/glzr-io/zebar) + @tauri-apps/api@2.0.2 dpi (MIT/Apache-2.0), bundled with esbuild 0.24 (ESM, minified, licences at the end of the file). Same version as the installed Zebar 3.3.1. Regenerate: npm i zebar@3.3.1 esbuild; entry = export * from 'zebar'; export { LogicalSize, PhysicalPosition } from '@tauri-apps/api/dpi'.

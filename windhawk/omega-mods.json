@@ -1,0 +1,212 @@
+{
+  "_comment": "Source of truth for every Windhawk mod Omega-Win installs. Applied by scripts/install-windhawk-mods.ps1. Taskbar layout derives from the DockLike theme by Amber (ramensoftware/windows-11-taskbar-styling-guide); Explorer layout derives from the Float theme of windows-11-file-explorer-styler.",
+  "_engineInclude": "Processes Windhawk must also inject into (HKLM/SOFTWARE/Windhawk/Engine/Settings: Include). dwm.exe is needed by the two window-frame mods below; uninstall.ps1 clears it.",
+  "engineInclude": "dwm.exe",
+  "_engineExclude": "Never inject anything into Riot (Valorant/League) or the Vanguard anti-cheat, on top of Windhawk's own game exclusion (InjectIntoGames=0).",
+  "engineExclude": "*\\Riot Games\\*|*\\Riot Vanguard\\*|vgc.exe|vgtray.exe",
+  "_removedMods": "Mods an earlier Omega version installed and this one no longer uses; install-windhawk-mods.ps1 uninstalls them.",
+  "removedMods": ["taskbar-background-helper", "dwrite-font-fallback-override"],
+  "mods": [
+    {
+      "id": "taskbar-icon-size",
+      "settings": { "TaskbarHeight": 54, "IconSize": 24, "TaskbarButtonWidth": 44, "IconSizeSmall": 16, "TaskbarButtonWidthSmall": 32 }
+    },
+    {
+      "id": "windows-11-taskbar-styler",
+      "settings": {
+        "theme": "",
+        "clickThroughTaskbar": 1,
+        "xamlDiagnosticsHandling": "alert",
+        "themeResourceVariables": [""],
+        "styleConstants": [
+          "DockTopGap=2",
+          "DockBottomGap=4",
+          "DockRadius=22",
+          "DockBackground=<WindhawkBlur BlurAmount=\"24\" TintColor=\"#000000\" TintOpacity=\"0.58\" TintLuminosityOpacity=\"0.9\" NoiseOpacity=\"0\" FallbackColor=\"#EB000000\" />",
+          "DockStroke=<SolidColorBrush Color=\"#1FFFFFFF\" />",
+          "Dot=#D9FFFFFF",
+          "TrayInFrame=(TrayInFrameWidth==``?0:taskbarDock!=`vertical`)",
+          "DockOffset=(DockNativeAlignment==`Left`?0:max(min((DockContainerWidth-DockRepeaterWidth-6+TrayInFrameWidth)/2,DockContainerWidth-DockRepeaterWidth-6),0))",
+          "TrayGap=max(DockNativeAlignment==`Left`?DockContainerWidth-DockRepeaterWidth-6:(DockContainerWidth-DockRepeaterWidth-6-TrayInFrameWidth)/2,0)"
+        ],
+        "controlStyles": [
+          { "target": "Taskbar.TaskbarFrame > Grid#RootGrid@DockingStates", "styles": ["Tag=horizontal", "Tag@DockedLeft=vertical", "Tag@DockedRight=vertical", "Tag=>taskbarDock"] },
+          { "target": "Taskbar.TaskbarFrame", "styles": [
+            "Visibility=Collapsed",
+            "Width={{taskbarDock==`vertical`?skip():`Auto`}}",
+            "HorizontalAlignment={{taskbarDock==`vertical`?skip():$TrayInFrame?`Left`:DockNativeAlignment==`Left`?`Left`:`Center`}}",
+            "Margin={{taskbarDock==`vertical`?skip():$TrayInFrame?0:DockNativeAlignment==`Left`?0:250}},0,{{$TrayInFrame?0:250}},0",
+            "MinWidth={{$TrayInFrame?(DockNativeAlignment==`Left`?0:$DockOffset+DockRepeaterWidth-TrayInFrameWidth+6):skip()}}",
+            "ActualWidth=>DockFrameWidth"] },
+          { "target": ":root > ScrollViewer > ScrollContentPresenter > Border", "styles": ["ActualWidth=>DockContainerWidth"] },
+          { "target": "Taskbar.AugmentedEntryPointButton#AugmentedEntryPointButton", "styles": ["Visibility=Collapsed"] },
+          { "target": "Taskbar.SearchBoxButton, SearchUx.SearchUI.SearchButtonControl", "styles": ["Visibility=Collapsed"] },
+          { "target": "Taskbar.ExperienceToggleButton#LaunchListButton[AutomationProperties.AutomationId=StartButton] > Taskbar.TaskListButtonPanel#ExperienceToggleButtonRootPanel", "styles": [
+            "Width=>DockStartWidth",
+            "Tag={{taskbarDock==`vertical`?`Center`:DockStartWidth==``?`Center`:DockStartInnerWidth==``?`Center`:DockStartInnerWidth<=0?`Center`:DockStartWidth-DockStartInnerWidth>8?`Left`:`Center`}}",
+            "Tag=>DockNativeAlignment"] },
+          { "target": "Taskbar.ExperienceToggleButton#LaunchListButton[AutomationProperties.AutomationId=StartButton] > Taskbar.TaskListButtonPanel#ExperienceToggleButtonRootPanel > Grid > Border#BackgroundElement, Taskbar.ExperienceToggleButton#LaunchListButton[AutomationProperties.AutomationId=StartButton] > Taskbar.TaskListButtonPanel#ExperienceToggleButtonRootPanel > Border#BackgroundElement", "styles": ["ActualWidth=>DockStartInnerWidth"] },
+          { "target": "Taskbar.TaskbarFrame > Grid#RootGrid", "styles": ["Padding={{$TrayInFrame?0:`8,0,8,0`}}", "Margin={{$TrayInFrame?0:`0,$DockTopGap,0,$DockBottomGap`}}"] },
+          { "target": "Taskbar.TaskbarFrame > Grid#RootGrid > Microsoft.UI.Xaml.Controls.ItemsRepeater#TaskbarFrameRepeater", "styles": ["Margin={{$TrayInFrame?0:skip()}},0,0,0", "HorizontalAlignment={{$TrayInFrame?`Left`:skip()}}", "ActualWidth=>DockRepeaterWidth"] },
+          { "target": "Microsoft.UI.Xaml.Controls.ItemsRepeater#TaskbarFrameRepeater > Taskbar.ExperienceToggleButton, Microsoft.UI.Xaml.Controls.ItemsRepeater#TaskbarFrameRepeater > Taskbar.TaskListButton, Microsoft.UI.Xaml.Controls.ItemsRepeater#TaskbarFrameRepeater > Taskbar.OverflowToggleButton", "styles": [
+            "Margin={{$TrayInFrame?6+$DockOffset:skip()}},$DockTopGap,{{$TrayInFrame?-(6+$DockOffset):skip()}},$DockBottomGap"] },
+          { "target": "Taskbar.TaskbarFrame > Grid#RootGrid > Taskbar.TaskbarBackground > Grid", "styles": [
+            "Background:=$DockBackground",
+            "Margin={{$TrayInFrame?$DockOffset-2:-8}},{{$TrayInFrame?$DockTopGap:0}},{{$TrayInFrame?max(TrayInFrameWidth-8-$DockOffset,0):-8}},{{$TrayInFrame?$DockBottomGap:0}}",
+            "CornerRadius=$DockRadius",
+            "BorderThickness=0"] },
+          { "target": "Taskbar.TaskbarFrame > Grid#RootGrid > Taskbar.TaskbarBackground > Grid > Rectangle#BackgroundFill", "styles": ["Visibility=Collapsed"] },
+          { "target": "Taskbar.TaskbarFrame > Grid#RootGrid > Taskbar.TaskbarBackground > Grid > Rectangle#BackgroundStroke", "styles": ["Visibility=Collapsed"] },
+          { "target": "Taskbar.TaskbarExtensionElement > ContentPresenter > SystemTray.SystemTrayFrame", "styles": [
+            "Opacity=0",
+            "IsHitTestVisible=False",
+            "RenderTransform:=<TranslateTransform Y=\"120\" />",
+            "ActualWidth=>TrayInFrameWidth",
+            "Margin={{taskbarDock==`vertical`?skip():6+$TrayGap}},0,{{taskbarDock==`vertical`?skip():-$TrayGap}},0"] },
+          { "target": "Taskbar.TaskbarExtensionElement", "styles": ["Margin={{$TrayInFrame?6+$DockOffset:skip()}},0,{{$TrayInFrame?-(6+$DockOffset):skip()}},0"] },
+          { "target": "StackPanel#SystemTrayFrameGrid, Grid#SystemTrayFrameGrid", "styles": [
+            "Opacity=0",
+            "IsHitTestVisible=False",
+            "RenderTransform:=<TranslateTransform Y=\"120\" />"] },
+          { "target": "SystemTray.ChevronIconView", "styles": ["Padding=0"] },
+          { "target": "SystemTray.NotifyIconView#NotifyItemIcon", "styles": ["Padding=0"] },
+          { "target": "SystemTray.OmniButton", "styles": ["Padding=0"] },
+          { "target": "SystemTray.CopilotIcon", "styles": ["Padding=0"] },
+          { "target": "SystemTray.OmniButton#NotificationCenterButton > Grid > ContentPresenter > ItemsPresenter > StackPanel > ContentPresenter > SystemTray.IconView#SystemTrayIcon > Grid", "styles": ["Padding=4,0,4,0"] },
+          { "target": "SystemTray.IconView#SystemTrayIcon > Grid#ContainerGrid > ContentPresenter#ContentPresenter > Grid#ContentGrid > SystemTray.TextIconContent > Grid#ContainerGrid", "styles": ["Padding=0"] },
+          { "target": "SystemTray.StackListView#IconStack > ItemsPresenter > StackPanel > ContentPresenter > SystemTray.IconView#SystemTrayIcon", "styles": ["Padding=0"] },
+          { "target": "SystemTray.Stack#ShowDesktopStack", "styles": ["Margin=0,-4,-12,-4"] },
+          { "target": "Taskbar.Gripper#GripperControl", "styles": ["Width=Auto", "MinWidth=24"] },
+
+          { "target": "Taskbar.TaskListLabeledButtonPanel@RunningIndicatorStates > Rectangle#RunningIndicator", "styles": [
+            "Fill=$Dot", "Height=3", "RadiusX=1.5", "RadiusY=1.5", "Width=5",
+            "Width@ActiveRunningIndicator=16", "Fill@ActiveRunningIndicator=$Dot",
+            "Fill@InactiveRunningIndicator=#8CFFFFFF",
+            "Fill@RequestingAttentionRunningIndicator=#FF9F0A"] },
+          { "target": "Grid#IconPanel@CommonStates > Border#BackgroundElement, Taskbar.TaskListLabeledButtonPanel@CommonStates > Border#BackgroundElement, Taskbar.TaskListButtonPanel@CommonStates > Border#BackgroundElement, Taskbar.TaskListButtonPanel@CommonStates > Grid > Border#BackgroundElement", "styles": ["Background=Transparent", "BorderBrush=Transparent", "Background@Normal=Transparent", "Background@PointerOver=Transparent", "Background@Pressed=Transparent", "Background@ActiveNormal=Transparent", "Background@ActivePointerOver=Transparent", "Background@ActivePressed=Transparent", "Background@InactiveNormal=Transparent", "Background@InactivePointerOver=Transparent", "Background@InactivePressed=Transparent", "Background@MultiWindowNormal=Transparent", "Background@MultiWindowActive=Transparent", "Background@MultiWindowPointerOver=Transparent", "Background@MultiWindowPressed=Transparent", "Background@RequestingAttention=Transparent", "Background@RequestingAttentionPointerOver=Transparent", "Background@RequestingAttentionPressed=Transparent", "BorderBrush@Normal=Transparent", "BorderBrush@PointerOver=Transparent", "BorderBrush@Pressed=Transparent", "BorderBrush@ActiveNormal=Transparent", "BorderBrush@ActivePointerOver=Transparent", "BorderBrush@ActivePressed=Transparent", "BorderBrush@InactiveNormal=Transparent", "BorderBrush@InactivePointerOver=Transparent", "BorderBrush@InactivePressed=Transparent", "BorderBrush@MultiWindowNormal=Transparent", "BorderBrush@MultiWindowActive=Transparent", "BorderBrush@MultiWindowPointerOver=Transparent", "BorderBrush@MultiWindowPressed=Transparent", "BorderBrush@RequestingAttention=Transparent", "BorderBrush@RequestingAttentionPointerOver=Transparent", "BorderBrush@RequestingAttentionPressed=Transparent"] },
+          { "target": "SystemTray.TextIconContent > Grid#ContainerGrid > TextBlock#Base", "styles": ["FontFamily=Segoe UI Variable Display", "FontWeight=SemiBold"] }
+        ]
+      }
+    },
+    {
+      "_comment": "Any maximized window on the monitor (not only the foreground one: clicking a small popup/side panel over a maximized browser must not bring the taskbar up) -> the taskbar auto-hides, so the app gets the full height; touching the bottom edge brings the dock back. The native tray is hidden by Opacity=0 + IsHitTestVisible=False + a translation (NEVER Visibility=Collapsed: it crashes a cold Explorer start); the Zebar tray pill replaces it.",
+      "id": "taskbar-auto-hide-when-maximized",
+      "settings": { "mode": "maximized", "foregroundWindowOnly": false, "excludedPrograms": [""], "primaryMonitorOnly": false, "oldTaskbarOnWin11": false }
+    },
+    {
+      "_comment": "Subtle hover: the icon under the cursor grows a little (122%, small radius, neighbours not pushed apart, so nothing overflows the pill), cosine curve, no idle bounce. Replaces the hover box, made transparent in every visual state in the styler (BackgroundElement; not Collapsed, that crashes a cold start).",
+      "id": "taskbar-dock-animation-plus",
+      "settings": { "AnimationType": 0, "MaxScale": 122, "EffectRadius": 75, "SpacingFactor": 0, "BounceDelay": 500, "FocusDuration": 180, "DisableVerticalBounce": true, "TaskbarLabelsMode": false, "ExcludeSystemButtonsMode": 0, "LerpSpeed": 30, "DisableBounce": true }
+    },
+    {
+      "_comment": "Taskbar reveal like the tray pill: original speed with a strong ease-out (instead of linear), synced to the display refresh.",
+      "id": "taskbar-auto-hide-speed",
+      "settings": { "showSpeedup": 100, "hideSpeedup": 140, "showEasing": "easeOutQuint", "hideEasing": "easeInOutCubic", "vsync": true, "frameRate": 90, "oldTaskbarOnWin11": false }
+    },
+    {
+      "_comment": "Settings app in black (OLED theme with the system accent = Apple blue) instead of grey Mica. controlStyles replace the theme's accent-pill page title with a clean display title (parents muted) and move the header out of the title bar.",
+      "id": "windows-11-settings-styler",
+      "settings": { "theme": "OLED_variant_SystemAscent", "styleConstants": [""], "controlStyles": [{"target": "Grid#ContentRoot > Border > Grid#ContentGrid > ContentControl#HeaderContent", "styles": ["Margin=28,8,0,14"]}, {"target": "SystemSettings.View.AlignableContentControl#PermanentNavViewHeaderAlignControl > ContentPresenter", "styles": ["Background=Transparent", "Padding=0", "CornerRadius=0"]}, {"target": "SystemSettings.View.AlignableContentControl#PermanentNavViewHeaderAlignControl > ContentPresenter > Microsoft.UI.Xaml.Controls.BreadcrumbBar#PermanentNavigationViewBreadcrumbBar > Microsoft.UI.Xaml.Controls.ItemsRepeater#PART_ItemsRepeater > Microsoft.UI.Xaml.Controls.BreadcrumbBarItem", "styles": ["FontFamily=Segoe UI Variable Display", "FontWeight=SemiBold", "FontSize=28", "Foreground=#8E8E93"]}, {"target": "SystemSettings.View.AlignableContentControl#PermanentNavViewHeaderAlignControl > ContentPresenter > Microsoft.UI.Xaml.Controls.BreadcrumbBar#PermanentNavigationViewBreadcrumbBar > Microsoft.UI.Xaml.Controls.ItemsRepeater#PART_ItemsRepeater > Microsoft.UI.Xaml.Controls.BreadcrumbBarItem > Grid#PART_LayoutRoot > ContentPresenter#PART_LastItemContentPresenter", "styles": ["Background=Transparent", "Padding=0", "Height=Auto", "CornerRadius=0", "Foreground=White", "FontFamily=Segoe UI Variable Display", "FontWeight=SemiBold", "FontSize=28"]}], "themeResourceVariables": [""] }
+    },
+    {
+      "_comment": "iOS-like navigation in Explorer: content glides in, back/forward slide from the matching side, items reveal staggered. Honours Windows' animation setting, so it pauses in performance mode.",
+      "id": "file-explorer-content-animation",
+      "settings": { "duration": 420, "distance": 72, "fade": false, "motion": true, "stagger": true, "reverseDirection": false, "pageTransitions": true, "animateNavPane": false, "stylerTextCompatibility": false, "propertyPages": { "animate": true } }
+    },
+    {
+      "_comment": "Context menus (Nilesoft Shell) open with an Apple-style curve: short fade + slide. Local patch (1.0-omega1): skips the animation while Windows' menu animation is off (performance mode).",
+      "id": "nilesoft-shell-animator",
+      "settings": { "AnimationMode": "fade_slide", "AnimationOffset": 12, "NativeSlidePercentage": 0, "CubicBezier": "0.32, 0.72, 0, 1", "AnimationDuration": 240, "CornerRadius": 12, "ContextMenuDelay": 0, "ForceDirection": "auto", "MainMenuOffsetX": -1, "MainMenuOffsetY": -1, "SubMenuRightOffsetX": 1, "SubMenuRightOffsetY": 0, "SubMenuLeftOffsetX": -4, "SubMenuLeftOffsetY": 0 }
+    },
+    {
+      "_comment": "Pixel-smooth wheel scrolling (spring physics) in the Explorer file list. Local patch (version 1.0.4-omega1): tree views stay native, the mod painted the dark navigation pane white.",
+      "id": "smooth-scroll-win32",
+      "architecture": "x86-64",
+      "settings": { "spring": { "springConstant": 320, "dampingX10": 10, "overshoot": false }, "smoothOnly": false }
+    },
+    {
+      "_comment": "Rounder window corners everywhere (Windows default: 8).",
+      "id": "custom-corner-radius",
+      "settings": { "radius": 16, "perCornerRadius": "", "smallRadius": 8, "tooltipRadius": -1, "roundMaximizedAndSnapped": "none", "excludedPrograms": [""] }
+    },
+    {
+      "_comment": "No white hairline around windows: fully transparent DWM border.",
+      "id": "window-border-customizer",
+      "settings": {
+        "normal_window_border": { "enable_custom_border": true, "color": "#00FFFFFF", "dark_color": "#00000000", "enable_unfocused": false, "unfocused_color": "#00FFFFFF", "unfocused_dark_color": "#00000000" },
+        "maximized_window_border": { "show_custom_border": false, "color": "#80FFFFFF", "dark_color": "#80202020", "enable_unfocused": false, "unfocused_color": "#80C8C8C8", "unfocused_dark_color": "#80141414" },
+        "context_menu_border": { "enable_custom_border": false, "color": "#80FFFFFF", "dark_color": "#80202020" },
+        "tooltip_border": { "enable_custom_border": false, "color": "#80FFFFFF", "dark_color": "#80202020" }
+      }
+    },
+    {
+      "id": "windows-11-file-explorer-styler",
+      "settings": {
+        "theme": "",
+        "backgroundTranslucentEffect": "none",
+        "backgroundTranslucentEffectRegion": "",
+        "explorerFrameContainerHeight": 160,
+        "xamlDiagnosticsHandling": "alert",
+        "styleConstants": [
+          "Plate=<SolidColorBrush Color=\"#0FFFFFFF\" />",
+          "PlateHover=<SolidColorBrush Color=\"#17FFFFFF\" />",
+          "PlateActive=<SolidColorBrush Color=\"#24FFFFFF\" />",
+          "Stroke=<SolidColorBrush Color=\"#1AFFFFFF\" />",
+          "Accent=<SolidColorBrush Color=\"#0A84FF\" />"
+        ],
+        "themeResourceVariables": [""],
+        "controlStyles": [
+          { "target": "Microsoft.UI.Xaml.Controls.Grid#TabContainerGrid", "styles": ["Height=44"] },
+          { "target": "TabViewItem", "styles": ["CornerRadius=12", "Margin=0,0,4,0"] },
+          { "target": "TabViewItem > Grid#LayoutRoot", "styles": ["BorderThickness=1", "CornerRadius=12", "Margin=2,0,0,0", "Height=34"] },
+          { "target": "TabViewItem > Grid#LayoutRoot@CommonStates", "styles": [
+            "Background@Normal=Transparent",
+            "Background@PointerOver:=$PlateHover",
+            "Background@Selected:=$PlateActive",
+            "Background@PointerOverSelected:=$PlateActive",
+            "Background@PressedSelected:=$PlateActive",
+            "BorderBrush@Normal=Transparent",
+            "BorderBrush@PointerOver=Transparent",
+            "BorderBrush@Selected:=$Stroke",
+            "BorderBrush@PointerOverSelected:=$Stroke"] },
+          { "target": "TabViewItem > Grid#LayoutRoot > Grid#TabContainer", "styles": ["Background=Transparent", "BorderThickness=0"] },
+          { "target": "TabViewItem > Grid#LayoutRoot > Canvas", "styles": ["Visibility=Collapsed"] },
+          { "target": "Microsoft.UI.Xaml.Shapes.Path#RightRadiusRenderArc", "styles": ["Visibility=Collapsed"] },
+          { "target": "Microsoft.UI.Xaml.Shapes.Path#LeftRadiusRenderArc", "styles": ["Visibility=Collapsed"] },
+          { "target": "Microsoft.UI.Xaml.Controls.Border#BottomBorderLine", "styles": ["Visibility=Collapsed"] },
+          { "target": "Grid#TabContainerGrid > Border#LeftBottomBorderLine", "styles": ["Visibility=Collapsed"] },
+          { "target": "Grid#TabContainerGrid > Border#RightBottomBorderLine", "styles": ["Visibility=Collapsed"] },
+          { "target": "Microsoft.UI.Xaml.Controls.Primitives.TabViewListView#TabListView", "styles": ["Margin=-3,0,0,0"] },
+          { "target": "Grid#TabContainerGrid > Border > Button#AddButton", "styles": ["Visibility=Visible", "Margin=2,0,0,3", "CornerRadius=12", "BorderThickness=0", "Width=28", "Height=28"] },
+
+          { "target": "Microsoft.UI.Xaml.Controls.Grid#NavigationBarControlGrid", "styles": [
+            "Background:=$Plate", "CornerRadius=16", "Margin=10,4,10,0", "Height=54", "BorderThickness=1", "BorderBrush:=$Stroke"] },
+          { "target": "AutoSuggestBox#FileExplorerSearchBox > Grid#LayoutRoot > TextBox > Grid@CommonStates > Border#BorderElement", "styles": [
+            "Background:=$Plate", "CornerRadius=12", "BorderThickness=0",
+            "BorderThickness@Focused=0,0,0,2", "BorderBrush@Focused:=$Accent"] },
+
+          { "target": "FileExplorerExtensions.CommandBarControl_Wave1 > Grid, Grid#CommandBarControlRootGrid", "styles": ["Background=Transparent", "Margin=0,6,0,0", "BorderThickness=0"] },
+          { "target": "CommandBar#FileExplorerCommandBar", "styles": ["Background=Transparent"] },
+          { "target": "Microsoft.UI.Xaml.Controls.AppBarButton", "styles": ["CornerRadius=10"] },
+
+          { "target": "Grid#HomeViewRootGrid", "styles": ["Background=Transparent"] },
+          { "target": "FileExplorerExtensions.GalleryViewControl#GalleryViewControl > Grid", "styles": ["Background=Transparent"] },
+          { "target": "Microsoft.UI.Xaml.Controls.Grid#GalleryRootGrid", "styles": ["Background=Transparent"] },
+          { "target": "Grid#DetailsViewControlRootGrid", "styles": ["Background=Transparent"] },
+          { "target": "StackPanel#DetailsViewThumbnail > Grid", "styles": ["Background=Transparent"] },
+          { "target": "ToolTip", "styles": ["Background:=<AcrylicBrush TintColor=\"#050505\" TintOpacity=\"0.85\" FallbackColor=\"#F2000000\" />", "CornerRadius=10", "BorderBrush:=$Stroke"] }
+        ]
+      }
+    },
+    {
+      "id": "windows-11-start-menu-styler",
+      "disabled": true,
+      "_disabled": "2026-12-03: off for ~1 day to test whether the mod itself makes StartMenu.dll crash (0xc000027b at +0xf0179, ~5/day with or without a theme). Crashes stop -> keep off / report upstream; crashes go on -> set disabled false (theme already TintedGlass).",
+      "settings": { "theme": "TintedGlass", "disableNewStartMenuLayout": "", "styleConstants": [""], "themeResourceVariables": [""], "webContentCustomJs": "" }
+    },
+    {
+      "id": "windows-11-notification-center-styler",
+      "settings": { "theme": "TintedGlass", "styleConstants": [""], "themeResourceVariables": [""] }
+    }
+  ]
+}

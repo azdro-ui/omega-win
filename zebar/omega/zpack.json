@@ -1,0 +1,60 @@
+{
+  "$schema": "https://github.com/glzr-io/zebar/raw/v3.3.1/resources/zpack-schema.json",
+  "name": "omega",
+  "version": "3.0.0",
+  "description": "Omega: the dock pill at the bottom centre that replaces the taskbar (start, apps, media, tray, clock, battery rings).",
+  "tags": [
+    "battery",
+    "media",
+    "taskbar"
+  ],
+  "previewImages": [],
+  "repositoryUrl": "",
+  "widgets": [
+    {
+      "name": "tray",
+      "htmlPath": "./tray.html",
+      "zOrder": "top_most",
+      "shownInTaskbar": false,
+      "focused": false,
+      "resizable": false,
+      "transparent": true,
+      "includeFiles": [
+        "*.html",
+        "*.css",
+        "*.js",
+        "vendor/zebar/*"
+      ],
+      "caching": {
+        "defaultDuration": 604800,
+        "rules": []
+      },
+      "privileges": {
+        "shellCommands": [
+          {
+            "program": "__OMEGA_BATTERY_EXE__",
+            "argsRegex": "^--watch$"
+          }
+        ]
+      },
+      "presets": [
+        {
+          "name": "default",
+          "anchor": "bottom_center",
+          "offsetX": "0px",
+          "offsetY": "0px",
+          "width": "132px",
+          "height": "52px",
+          "monitorSelection": {
+            "type": "primary"
+          },
+          "dockToEdge": {
+            "enabled": false,
+            "edge": null,
+            "windowMargin": "0px"
+          }
+        }
+      ]
+    }
+  ]
+}
