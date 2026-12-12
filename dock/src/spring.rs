@@ -14,10 +14,19 @@ pub struct Spring {
 }
 
 impl Spring {
-    pub fn new((response, damping): (f32, f32), eps: f32) -> Self {
+    pub fn new(params: (f32, f32), eps: f32) -> Self {
+        let mut s = Spring { x: 0.0, v: 0.0, to: 0.0, a: 0.0, wd: 0.0, eps };
+        s.tune(params);
+        s
+    }
+
+    /// Another feel (response, damping) from here on, keeping position and velocity: a reveal can bounce while the
+    /// conceal it turns into mid-flight stays crisp, without a jump.
+    pub fn tune(&mut self, (response, damping): (f32, f32)) {
         let w0 = std::f32::consts::TAU / response;
         let z = damping.min(0.999);
-        Spring { x: 0.0, v: 0.0, to: 0.0, a: z * w0, wd: w0 * (1.0 - z * z).sqrt(), eps }
+        self.a = z * w0;
+        self.wd = w0 * (1.0 - z * z).sqrt();
     }
 
     /// New target; `snap` jumps there at once (reduced motion, first placement).

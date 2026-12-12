@@ -27,7 +27,7 @@ Cada parte é opcional, roda em segundo plano sem janela e tem um caminho de vol
 | Componente | O que faz | Admin |
 |---|---|:-:|
 | **Dock** | Uma pílula no lugar da barra de tarefas, com desfoque real, ícones que crescem sob o cursor e física de mola. Apps, música tocando, rede, som, brilho, unidades, relógio, Lixeira e anéis de bateria dos seus fones e mouses. Arraste qualquer item para mudar de lugar. | não |
-| **Motor de memória** | Comprime a memória dos apps parados e libera RAM para o que você está usando, com sete políticas independentes (P1 a P7). Traz o painel ao vivo e o painel de personalização. | não |
+| **Motor de memória** | Comprime a memória dos apps parados e libera RAM para o que você está usando, com sete políticas independentes (P1 a P7). Traz o painel ao vivo e guarda os Ajustes do dock. | não |
 | **Claude no dock** | O mascote do Claude Code encena no dock o que o Claude está fazendo: lendo, editando, executando, pensando, esperando por você. | não |
 | **Rusty Files** | Um explorador de arquivos rápido, feito em Rust, baixado do [GitHub oficial do projeto](https://github.com/gelenmedya/rustyfiles). | não |
 | **Camada da placa de vídeo** | Acompanha a GPU NVIDIA nos jogos e aplica ajustes no driver por interfaces oficiais, com backup e reversão. | sim |
@@ -57,7 +57,7 @@ aparece em **Configurações → Aplicativos → Aplicativos instalados**.
 
 ## Ajustar
 
-Botão direito no Iniciar do dock → **Personalizar o Omega…** abre o painel (`http://127.0.0.1:47820/settings`), com as
+Logo do Windows no dock → engrenagem (ou botão direito no logo → **Personalizar o Omega…**) abre os Ajustes dentro do próprio dock, com os
 perfis de um clique ("Jogo muito", "Um pouco de tudo", "Não jogo") e as seções Dock, Baterias, Memória, Modo Console, Jogos e desempenho, Áudio, Notificações e Sobre e restaurar. Os ajustes técnicos ficam em "Mostrar opções avançadas".
 Tudo salva sozinho e vale na hora. O painel ao vivo do motor de memória fica em `http://127.0.0.1:47820/`.
 

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use windows::{core::*, Win32::{Foundation::*, System::Threading::*, UI::WindowsAndMessaging::*}};
 
-fn omega() -> PathBuf { PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(".omega") }
+pub fn omega() -> PathBuf { PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(".omega") }
 fn games_file() -> PathBuf { omega().join(r"turbo\games.json") }
 
 /// Games with a kernel anti-cheat: the Turbo starts there only when the person allows it in the panel (it injects

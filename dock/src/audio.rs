@@ -111,7 +111,7 @@ impl IMMNotificationClient_Impl for Client_Impl {
     fn OnDeviceAdded(&self, _: &PCWSTR) -> Result<()> { (self.0)(); Ok(()) }
     fn OnDeviceRemoved(&self, _: &PCWSTR) -> Result<()> { (self.0)(); Ok(()) }
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, _: ERole, _: &PCWSTR) -> Result<()> {
-        if flow == eRender { (self.0)(); }
+        if flow == eRender { crate::agent_sys::DEFAULT_OUT_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed); (self.0)(); }
         Ok(())
     }
     fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> Result<()> { Ok(()) } // fires constantly; names rarely change

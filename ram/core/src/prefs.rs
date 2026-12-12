@@ -1,4 +1,5 @@
-//! The customization panel's back end (page: dashboard folder's settings.html, at http://127.0.0.1:47820/settings).
+//! The settings' back end: the dock's Ajustes (dock/src/ajustes.rs; until 2026-12-11 a web page, settings.html) read and
+//! write through /api/prefs, /api/policy, /api/gpu, /api/habits and /api/action with this run's token (/api/token).
 //! Every choice has a key, a type, a default and limits here; whatever the page sends is checked against this list before
 //! anything is written (the page is a door into the system: unknown keys, wrong types, out-of-range numbers and odd names
 //! are dropped). Where a choice already had its own file it stays there, so nothing is kept twice:

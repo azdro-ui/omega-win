@@ -1,64 +1,7 @@
 //! Learns how the game's camera follows the mouse from the frames alone. For each pair of real frames it measures how far
-//! the picture moved (profile_shift), then finds the delay L and the scale k (pixels per mouse count) that best explain
+//! the picture moved (motion.rs), then finds the delay L and the scale k (pixels per mouse count) that best explain
 //! those moves from the mouse history. A game where the mouse moves a cursor instead of the camera never fits (r stays
 //! low), so the reprojection stays off there by itself.
-
-/// How far `b` is moved relative to `a` (content at x in `a` sits at x + shift in `b`), by normalized cross-correlation.
-/// Returns (shift, score in -1..1); None when the profiles are flat.
-pub fn profile_shift(a: &[f32], b: &[f32], max: usize) -> Option<(f32, f32)> {
-    let n = a.len().min(b.len());
-    if n < 16 { return None; }
-    let max = max.min(n / 2) as isize;
-    let score = |s: isize| -> f32 {
-        let (i0, i1) = ((-s).max(0) as usize, (n as isize - s.max(0)) as usize);
-        let m = (i1 - i0) as f32;
-        let (mut sa, mut sb) = (0f32, 0f32);
-        for i in i0..i1 { sa += a[i]; sb += b[(i as isize + s) as usize]; }
-        let (ma, mb) = (sa / m, sb / m);
-        let (mut sab, mut saa, mut sbb) = (0f32, 0f32, 0f32);
-        for i in i0..i1 { let (x, y) = (a[i] - ma, b[(i as isize + s) as usize] - mb); sab += x * y; saa += x * x; sbb += y * y; }
-        if saa < 1e-6 || sbb < 1e-6 { f32::NAN } else { sab / (saa * sbb).sqrt() }
-    };
-    let scores: Vec<f32> = (-max..=max).map(score).collect();
-    let (bi, &best) = scores.iter().enumerate().filter(|(_, v)| v.is_finite()).max_by(|x, y| x.1.total_cmp(y.1))?;
-    // sub-pixel: the top of a parabola through the best score and its neighbours
-    let mut sub = 0.0;
-    if bi > 0 && bi + 1 < scores.len() && scores[bi - 1].is_finite() && scores[bi + 1].is_finite() {
-        let (l, r) = (scores[bi - 1], scores[bi + 1]);
-        let d = l - 2.0 * best + r;
-        if d.abs() > 1e-6 { sub = (0.5 * (l - r) / d).clamp(-0.5, 0.5); }
-    }
-    Some((bi as f32 - max as f32 + sub, best))
-}
-
-/// Where a piece of `a` (len samples from start) went in `b`: searched over ±max, normalized cross-correlation.
-/// Unlike profile_shift the piece is always compared whole, so big moves are measured as well as small ones.
-pub fn template_shift(a: &[f32], b: &[f32], start: usize, len: usize, max: usize) -> Option<(f32, f32)> {
-    if len < 8 || start + len > a.len() { return None; }
-    let t = &a[start..start + len];
-    let mt = t.iter().sum::<f32>() / len as f32;
-    let stt: f32 = t.iter().map(|x| (x - mt).powi(2)).sum();
-    if stt < 1e-6 { return None; }
-    let score = |s: isize| -> f32 {
-        let o = start as isize + s;
-        if o < 0 || o as usize + len > b.len() { return f32::NAN; }
-        let w = &b[o as usize..o as usize + len];
-        let mw = w.iter().sum::<f32>() / len as f32;
-        let (mut sab, mut sww) = (0f32, 0f32);
-        for i in 0..len { let y = w[i] - mw; sab += (t[i] - mt) * y; sww += y * y; }
-        if sww < 1e-6 { f32::NAN } else { sab / (stt * sww).sqrt() }
-    };
-    let m = max as isize;
-    let scores: Vec<f32> = (-m..=m).map(score).collect();
-    let (bi, &best) = scores.iter().enumerate().filter(|(_, v)| v.is_finite()).max_by(|x, y| x.1.total_cmp(y.1))?;
-    let mut sub = 0.0;
-    if bi > 0 && bi + 1 < scores.len() && scores[bi - 1].is_finite() && scores[bi + 1].is_finite() {
-        let (l, r) = (scores[bi - 1], scores[bi + 1]);
-        let d = l - 2.0 * best + r;
-        if d.abs() > 1e-6 { sub = (0.5 * (l - r) / d).clamp(-0.5, 0.5); }
-    }
-    Some((bi as f32 - m as f32 + sub, best))
-}
 
 /// Two real frames in a row: when each arrived (100 ns) and how far the picture moved between them.
 #[derive(Clone, Copy, Debug)]
@@ -151,46 +94,11 @@ pub fn check(pairs: &[Pair], cum: impl Fn(i64) -> (f64, f64), f: &Fit) -> Option
 /// the share check() must reach for the Turbo to keep reprojecting
 pub const CHECK_MIN: f64 = 0.7;
 
-/// The game's focal length in pixels (its field of view), from how much faster the picture moves near the left and right
-/// edges than at the centre when the camera turns: for a small turn the movement at x (from the centre) is the centre's
-/// times 1 + x²/f². `segs` holds (left, centre, right) movements measured around x = -xs, 0, +xs. The median ratio, so
-/// moves caused by something else than the camera don't drag it. None when the edges move like the centre (a flat 2D
-/// game) or there is too little movement to tell.
-pub fn focal(segs: &[(f32, f32, f32)], xs: f32) -> Option<f64> {
-    let mut ratios: Vec<f64> = segs.iter()
-        .filter(|&&(l, c, r)| c.abs() >= 2.0 && l.signum() == c.signum() && r.signum() == c.signum())
-        .map(|&(l, c, r)| (l + r) as f64 / 2.0 / c as f64).collect();
-    if ratios.len() < 15 { return None; }
-    ratios.sort_by(|a, b| a.total_cmp(b));
-    let ratio = ratios[ratios.len() / 2];
-    (ratio > 1.02).then(|| xs as f64 / (ratio - 1.0).sqrt())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn lcg(seed: &mut u64) -> f32 { *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); ((*seed >> 33) as f32) / (1u64 << 31) as f32 }
-
-    #[test]
-    fn finds_a_sub_pixel_shift() {
-        let mut s = 7u64;
-        let base: Vec<f32> = (0..700).map(|_| lcg(&mut s)).collect();
-        // smooth it a little, like a downscaled picture
-        let sm: Vec<f32> = (0..698).map(|i| (base[i] + base[i + 1] + base[i + 2]) / 3.0).collect();
-        let sample = |x: f32| { let i = x.floor() as usize; let f = x - i as f32; sm[i] * (1.0 - f) + sm[i + 1] * f };
-        let a: Vec<f32> = (100..500).map(|i| sample(i as f32)).collect();
-        let b: Vec<f32> = (100..500).map(|i| sample(i as f32 - 37.3)).collect();   // content moved right by 37.3
-        let (sh, sc) = profile_shift(&a, &b, 120).unwrap();
-        assert!((sh - 37.3).abs() < 0.35, "shift {sh}");
-        assert!(sc > 0.9);
-        let (sh, _) = profile_shift(&b, &a, 120).unwrap();
-        assert!((sh + 37.3).abs() < 0.35, "shift back {sh}");
-        // a piece from the middle, found even after a move as long as itself
-        let b2: Vec<f32> = (100..500).map(|i| sample(i as f32 - 131.6)).collect();
-        let (sh, sc) = template_shift(&a, &b2, 160, 80, 150).unwrap();
-        assert!((sh - 131.6).abs() < 0.35 && sc > 0.9, "template {sh}");
-    }
 
     #[test]
     fn notices_when_the_picture_stops_following_the_mouse() {
@@ -205,19 +113,6 @@ mod tests {
         let other = Fit { kx: k * 0.4, ..f };
         assert!(check(&game, |t| (yaw(t), 0.0), &other).unwrap() < CHECK_MIN, "a remembered sensitivity far from the current one (0.4x)");
         assert!(check(&game, |_| (0.0, 0.0), &f).is_none(), "mouse still: nothing to judge");
-    }
-
-    #[test]
-    fn finds_the_field_of_view() {
-        // a 90° camera 960 px wide: f = 480; movements measured around x = -320, 0, +320 for turns of up to ~2°
-        let (f, xs) = (480f64, 320f64);
-        let mv = |x: f64, d: f64| f * ((x / f).atan() - d).tan() - x;
-        let segs: Vec<(f32, f32, f32)> = (1..40).map(|i| { let d = (i as f64 - 20.0) * 0.002; (mv(-xs, d) as f32, mv(0.0, d) as f32, mv(xs, d) as f32) }).collect();
-        let e = focal(&segs, xs as f32).unwrap();
-        assert!((e - f).abs() / f < 0.03, "f {e}");
-        // a flat game: edges move like the centre
-        let flat: Vec<(f32, f32, f32)> = (1..40).map(|i| { let d = (i as f32 - 20.0) * 1.5; (d, d, d) }).collect();
-        assert!(focal(&flat, xs as f32).is_none());
     }
 
     #[test]

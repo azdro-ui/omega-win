@@ -37,12 +37,21 @@ pub enum Msg {
     Apps(Vec<App>),
     /// the shell's own 64 px icon, premultiplied BGRA, top-down
     Icon { key: String, w: u32, h: u32, px: Vec<u8> },
+    /// one of Omega's own pages (an Edge app window, whose own icon is a 32 px favicon): the dock draws the logo itself
+    OmegaIcon(String),
     Chrome { maxed: bool },
     Fullscreen(bool),
     Perf { on: bool, game: bool },
     /// an app's jump-list tasks (id, title) for its right-click menu
     Menu { key: String, tasks: Vec<(String, String)>, pinned: bool, wins: usize, can_pin: bool },
-    Trash(bool),
+    /// the Recycle Bin: how many items, how many bytes
+    Trash { items: i64, bytes: i64 },
+    /// the Omega settings (omega-ram's /api/prefs), the open apps (/api/state) and the update status, as JSON text
+    Prefs { prefs: String, state: String, update: String },
+    /// a settings write ("prefs", "policy", "gpu", "habits", "action ...") went through or not
+    PrefsDone { what: String, ok: bool },
+    /// Windows' own settings the deck shows (dark, notif, night, power, bt, wifi), as JSON
+    WinState(String),
     /// a window flashed for attention (taskbar flash)
     Attn(i64),
     /// monitor brightness over DDC/CI: None = the monitor doesn't answer
@@ -52,6 +61,10 @@ pub enum Msg {
     Batteries(Vec<Device>),
     /// the bottom-edge hot zone, from edge.rs
     Hot(bool),
+    /// the cursor is over the dock's own area (edge.rs, from the mouse itself: true even when another window covers it)
+    Near(bool),
+    /// Start's "All apps" (shell:AppsFolder): display name, parsing name (to launch it and get its icon)
+    AllApps(Vec<(String, String)>),
     /// what Claude Code is doing (claude.rs); None = nothing
     Claude(Option<crate::claude::Status>),
     /// a game came to the front: the "Modo Omega" pill (anim.rs)
@@ -154,7 +167,7 @@ fn main_loop() {
         w::perf_tick(&mut perf);
         s::habit_tick();
         s::check_drives();
-        if tick % 3 == 0 && !perf.game { s::check_trash(); }
+        if tick % 3 == 0 && !perf.game && s::DOCK_UP.load(Relaxed) { s::check_trash(); }
         s::check_events();
         tick = tick.wrapping_add(1);
         let due = DEV_DUE.load(Relaxed);
@@ -188,12 +201,21 @@ pub fn run(cmd: &str) {
         "habitundo" => s::habit_undo(),
         "trashopen" => w::shell_open("explorer.exe", Some("shell:RecycleBinFolder"), None),
         "trashempty" => s::trash_empty(),
+        "trashempty!" => s::trash_empty_now(),
+        "shown" => { s::DOCK_UP.store(true, Relaxed); s::check_trash(); }
+        "hidden" => s::DOCK_UP.store(false, Relaxed),
         "taskmgr" => w::shell_open("taskmgr.exe", None, None),
+        "apps" => say(Msg::AllApps(w::all_apps())),
+        "prefsget" => s::prefs_get(),
+        "winstate" => s::win_state(),
+        "files" => w::shell_open("explorer.exe", None, None),
         _ => {
             if let Some(a) = arg(cmd, "activate", 40) { w::activate(a, true) }
             else if let Some(a) = arg(cmd, "focus", 40) { w::activate(a, false) }
             else if let Some(a) = arg(cmd, "launch", 20) { w::launch_pin(a) }
             else if let Some(a) = arg(cmd, "menu", 500) { w::menu_for(a) }
+            else if let Some(a) = arg(cmd, "prefspost", 200_000) { s::prefs_post(a) }
+            else if let Some(a) = arg(cmd, "winset", 60) { s::win_set(a) }
             else if let Some(a) = arg(cmd, "jl", 10) { w::run_jump(a) }
             else if let Some(a) = arg(cmd, "open", 500) { w::open_new(a, false) }
             else if let Some(a) = arg(cmd, "runas", 500) { w::open_new(a, true) }
@@ -203,6 +225,9 @@ pub fn run(cmd: &str) {
             else if let Some(a) = arg(cmd, "order", 400) { w::set_order(a) }
             else if let Some(a) = arg(cmd, "dropopen", 2000) { w::drop_open(a) }
             else if let Some(a) = arg(cmd, "preview", 600) { w::preview_cmd(a) }
+            else if let Some(a) = arg(cmd, "appicon", 2000) { w::app_icon(a) }
+            else if let Some(a) = arg(cmd, "openapp", 2000) { w::shell_open(&format!("shell:AppsFolder\\{a}"), None, None) }
+            else if let Some(a) = arg(cmd, "power", 20) { w::power(a) }
             else if let Some(a) = arg(cmd, "brightness", 20) { s::brightness_cmd(a) }
             else if let Some(a) = arg(cmd, "audioout", 200) { s::set_audio_output(a); }
             else if let Some(a) = arg(cmd, "trash", 2000) { s::trash_path(a) }

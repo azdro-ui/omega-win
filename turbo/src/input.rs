@@ -17,6 +17,25 @@ pub fn sim_rate(t: i64) -> f64 { (sim_x(t + 5_000) - sim_x(t - 5_000)) / 1e-3 }
 pub const SIM_RAD: f64 = 0.00052;
 pub const SIM_FOV: f64 = std::f64::consts::FRAC_PI_2;
 
+/// The 3D test scene (--walk, --objects), the same in the test target and in the Turbo's report (which knows the truth,
+/// the Turbo itself never does): the camera walks forward and back, pillars stand at different depths (parallax), and an
+/// orange object moves sideways on its own.
+pub fn sim_walk(t: i64) -> f64 { 0.9 * (std::f64::consts::TAU * t as f64 / 1e7 / 3.1).sin() }
+pub const OBJ_Z: f64 = 3.0;
+pub fn sim_obj_x(t: i64) -> f64 { 1.1 * (std::f64::consts::TAU * t as f64 / 1e7 / 1.3).sin() }
+/// pillars: world (x, z) and half-width, spread around the camera at 2.5 to 8 units
+pub fn pillars() -> Vec<(f64, f64, f64)> {
+    (0..18).map(|i| { let a = i as f64 * 0.349 + 0.11 * (i % 3) as f64; let r = 2.5 + (i * 7 % 11) as f64 * 0.5; (r * a.sin(), r * a.cos(), 0.12 + 0.05 * (i % 4) as f64) }).collect()
+}
+/// where a world point shows at time t: (screen x in px, depth along the view) for a view `w` px wide with focal `f`;
+/// None behind the camera. `walk`: the camera walks (else it stays at the origin).
+pub fn sim_project(t: i64, x: f64, z: f64, w: f64, f: f64, walk: bool) -> Option<(f64, f64)> {
+    let yaw = sim_x(t) * SIM_RAD;
+    let zr = z - if walk { sim_walk(t) } else { 0.0 };
+    let (xc, zc) = (x * yaw.cos() - zr * yaw.sin(), x * yaw.sin() + zr * yaw.cos());
+    (zc > 0.2).then(|| (w / 2.0 + f * xc / zc, zc))
+}
+
 #[derive(Default)]
 pub struct History { v: VecDeque<(i64, f64, f64)>, x: f64, y: f64 }
 impl History {

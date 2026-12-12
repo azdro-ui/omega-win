@@ -9,7 +9,8 @@ $bin = Join-Path $env:USERPROFILE '.omega\ram\bin'; New-Item -ItemType Directory
 $src = if ($CSharp) { Join-Path $PSScriptRoot 'bin\omega-ram.exe' } else { Join-Path $PSScriptRoot 'core\bin\omega-ram.exe' }
 if (-not (Test-Path $src)) { throw "não encontrado: $src (compile com $(if ($CSharp) { 'ram\engine\build.ps1' } else { 'ram\core\build.ps1' }))" }
 Get-Process omega-ram -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
-Copy-Item $src, (Join-Path $PSScriptRoot 'dashboard.html'), (Join-Path $PSScriptRoot 'settings.html') $bin -Force
+Copy-Item $src, (Join-Path $PSScriptRoot 'dashboard.html') $bin -Force
+Remove-Item (Join-Path $bin 'settings.html') -ErrorAction SilentlyContinue # the page moved into the dock (its Ajustes)
 # stutter detective: PresentMon (MIT, Intel) streams the game's frames; ETW without admin for Performance Log Users
 Copy-Item (Join-Path (Split-Path $PSScriptRoot) 'gpu\tools\presentmon\PresentMon-2.6.0-x64.exe') (Join-Path $bin 'PresentMon.exe') -Force
 $exe = Join-Path $bin 'omega-ram.exe'

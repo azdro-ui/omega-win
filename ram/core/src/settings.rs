@@ -1,4 +1,4 @@
-//! %USERPROFILE%\.omega\settings.json: the choices made in the customization panel (http://127.0.0.1:47820/settings,
+//! %USERPROFILE%\.omega\settings.json: the choices made in the dock's Ajustes (dock/src/ajustes.rs, through omega-ram's /api/prefs,
 //! served and written only by omega-ram). Every program reads it here with its own default for anything missing, and
 //! re-reads it when the file changes (one stat at most every 2 s). The same file lives in ram/core, gpu/core and dock.
 #![allow(dead_code)] // each program uses its own part

@@ -33,7 +33,6 @@ const PAYLOAD: &[(&str, &[u8])] = &[
     file!("ram/uninstall-ram-engine.ps1", "../ram/uninstall-ram-engine.ps1"),
     file!("ram/core/bin/omega-ram.exe", "../ram/core/bin/omega-ram.exe"),
     file!("ram/dashboard.html", "../ram/dashboard.html"),
-    file!("ram/settings.html", "../ram/settings.html"),
     file!("ram/install-console.ps1", "../ram/install-console.ps1"),
     file!("ram/console/console-services.ps1", "../ram/console/console-services.ps1"),
     file!("gpu/install-gpu-layer.ps1", "../gpu/install-gpu-layer.ps1"),
@@ -71,7 +70,7 @@ const UNINSTALL_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uni
 /// (id, name, what it does, needs admin), in the order they're shown and installed (the admin ones run together)
 const COMPONENTS: &[(&str, &str, &str, bool)] = &[
     ("dock", "Dock", "A pílula que substitui a barra de tarefas: apps, música, rede, som, baterias e o Claude trabalhando. Arraste qualquer item para mudar de lugar.", false),
-    ("ram", "Motor de memória", "Comprime a memória dos apps parados e libera RAM para o que você está usando. Inclui o painel de personalização.", false),
+    ("ram", "Motor de memória", "Comprime a memória dos apps parados e libera RAM para o que você está usando. Guarda e confere os Ajustes do dock.", false),
     ("claude", "Claude no dock", "Mostra no dock o que o Claude Code está fazendo (hooks em ~/.claude/settings.json).", false),
     ("rustyfiles", "Rusty Files", "Explorador de arquivos bem mais rápido, feito em Rust. O Omega e o Windows funcionam melhor com ele, mas é você quem escolhe. Baixado do GitHub oficial do projeto.", false),
     ("gpu", "Camada da placa de vídeo", "Acompanha a GPU NVIDIA nos jogos e aplica ajustes com backup e reversão.", true),
@@ -157,6 +156,15 @@ unsafe extern "system" {
     fn CloseHandle(h: isize) -> i32;
 }
 fn w(s: &str) -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() }
+/// the dock's Ajustes (its WM_AJUSTES = WM_APP + 9)
+fn open_dock_ajustes() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class: *const u16, name: *const u16) -> isize;
+        fn PostMessageW(h: isize, msg: u32, w: usize, l: isize) -> i32;
+    }
+    unsafe { let h = FindWindowW(w("OmegaDock").as_ptr(), std::ptr::null()); if h != 0 { PostMessageW(h, 0x8000 + 9, 0, 0); } }
+}
 fn open_window(url: &str) {
     let args = w(&format!("--app={url} --window-size=860,720"));
     let r = unsafe { ShellExecuteW(0, w("open").as_ptr(), w("msedge.exe").as_ptr(), args.as_ptr(), std::ptr::null(), 1) };
@@ -201,9 +209,8 @@ fn handle(mut c: std::net::TcpStream, port: u16) {
         ("POST", "/api/ping") => "{}".into(),
         ("POST", "/api/install") if authed && !UNINSTALL.load(Relaxed) => start(body),
         ("POST", "/api/uninstall") if authed && UNINSTALL.load(Relaxed) => start_uninstall(body),
-        ("POST", "/api/open") if authed => { let u = w("http://127.0.0.1:47820/settings"); let a = w("--app=http://127.0.0.1:47820/settings --window-size=1180,860");
-            if unsafe { ShellExecuteW(0, w("open").as_ptr(), w("msedge.exe").as_ptr(), a.as_ptr(), std::ptr::null(), 1) } <= 32 { unsafe { ShellExecuteW(0, w("open").as_ptr(), u.as_ptr(), std::ptr::null(), std::ptr::null(), 1) }; }
-            "{}".into() }
+        // the settings live in the dock since 2026-12-11 (its Ajustes): the dock opens them (WM_APP + 9)
+        ("POST", "/api/open") if authed => { open_dock_ajustes(); "{}".into() }
         // closing the window: not while installing
         ("POST", "/api/quit") => { if !st().running { QUIT.store(true, Relaxed); } "{}".into() }
         _ => String::new(),

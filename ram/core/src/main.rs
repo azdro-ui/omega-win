@@ -159,12 +159,23 @@ fn serve() {
         }
         else if method != "GET" { status = "405 Method Not Allowed"; body = "{}".into(); }
         else if path.starts_with("/api/prefs") { body = prefs::get_json(); }
+        // the dock's Ajustes (its settings, 2026-12-11) write with this run's token: same loopback Host check as every write,
+        // and a browser page elsewhere can't read a cross-origin answer
+        else if path.starts_with("/api/token") { body = format!("{{\"token\":\"{}\"}}", TOKEN.get().map(String::as_str).unwrap_or("")); }
         else if path.starts_with("/api/state") { body = STATE_JSON.lock().unwrap().clone(); }
         else if path.starts_with("/api/sessions") { body = perito::sessions_json(); }
         else if path.starts_with("/api/update") { body = updater::status_json(); }
         else if path.starts_with("/api/history") { body = format!("[{}]", HIST.lock().unwrap().iter().cloned().collect::<Vec<_>>().join(",")); }
         else {
-            let page = if path.starts_with("/settings") { "settings.html" } else { "dashboard.html" };
+            // the customization page moved into the dock (its Ajustes, 2026-12-11): an old link says where it went
+            if path.starts_with("/settings") {
+                body = "<!doctype html><meta charset=utf-8><title>Omega</title><body style=\"font:16px system-ui;margin:3em;max-width:36em\"><h1>Os ajustes agora ficam no dock</h1><p>Clique no logo do Windows no dock e depois na engrenagem (ou botão direito no logo → Personalizar o Omega…).</p>".into();
+                ty = "text/html; charset=utf-8";
+                let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {ty}\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                let _ = c.write_all(body.as_bytes());
+                continue;
+            }
+            let page = "dashboard.html";
             let f = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(page))).unwrap_or_default();
             body = std::fs::read_to_string(f).map(|t| t.replace("__OMEGA_TOKEN__", TOKEN.get().map(String::as_str).unwrap_or(""))).unwrap_or_else(|_| format!("{page} ausente"));
             ty = "text/html; charset=utf-8";

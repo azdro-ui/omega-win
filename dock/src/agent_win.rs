@@ -282,6 +282,13 @@ impl Caches {
 }
 
 const SHELL_CLASSES: [&str; 4] = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
+/// Start, Search, notification centre, quick settings, the touch keyboard: frameless screen-sized windows of the shell's
+/// own hosts. Taken for a borderless game, they sent the dock down the moment Start opened (2026-12-08)
+fn shell_ui(h: HWND) -> bool {
+    if SHELL_CLASSES.contains(&class_of(h).as_str()) { return true; }
+    let exe = stem(&image_path(pid_of(h)));
+    ["startmenuexperiencehost", "searchhost", "searchapp", "shellexperiencehost", "shellhost", "textinputhost", "lockapp"].contains(&exe.as_str())
+}
 /// open apps by Alt+Tab rules (visible, not cloaked / tool / owned), and the key of the one in front
 fn list_apps(pins: &[Pin], c: &mut Caches) -> (Vec<RunApp>, Option<String>) {
     let fg = unsafe { GetForegroundWindow() };
@@ -341,6 +348,7 @@ fn apps_loop() {
     let mut icons: HashMap<String, Option<Icon>> = HashMap::new();
     // apps the shell has no icon for: their window's own, re-read every scan (an app window sets its favicon after it opens)
     let mut win_icons: HashMap<String, Icon> = HashMap::new();
+    let mut omega_icons: HashSet<String> = HashSet::new();
     let mut last: Option<Vec<App>> = None;
     let mut pins_at = Instant::now();
     loop {
@@ -375,12 +383,17 @@ fn apps_loop() {
             icons.insert(key, i);
         }
         for a in run.iter().filter(|a| matches!(icons.get(&a.key), Some(None))) {
+            if omega_page(&a.name) {
+                if omega_icons.insert(a.key.clone()) { say(Msg::OmegaIcon(a.key.clone())); }
+                continue;
+            }
             let Some(i) = a.wins.first().and_then(|&h| window_icon(hw(h))) else { continue };
             if win_icons.get(&a.key) != Some(&i) { say(Msg::Icon { key: a.key.clone(), w: i.w, h: i.h, px: i.px.clone() }); win_icons.insert(a.key.clone(), i); }
         }
         if RESEND_APPS.swap(false, Relaxed) {
             last = None;
             for (k, i) in icons.iter().filter_map(|(k, i)| Some((k, i.as_ref()?))).chain(win_icons.iter()) { say(Msg::Icon { key: k.clone(), w: i.w, h: i.h, px: i.px.clone() }); }
+            for k in &omega_icons { say(Msg::OmegaIcon(k.clone())); }
         }
         let apps = merge(&pins, &run, act.as_deref());
         if last.as_ref() != Some(&apps) { say(Msg::Apps(apps.clone())); last = Some(apps); }
@@ -504,6 +517,53 @@ pub fn win_key(k: u8) {
     }
 }
 pub fn start_menu() { unsafe { keybd_event(0x5B, 0, KEYBD_EVENT_FLAGS(0), 0); keybd_event(0x5B, 0, KEYEVENTF_KEYUP, 0); } }
+
+// ---------- the Omega Start panel: all apps, their icons, power ----------
+
+/// Start's "All apps" (shell:AppsFolder): (name, parsing name), minus uninstallers, readmes and web links; one per name,
+/// sorted. The parsing name launches it ("shell:AppsFolder\<id>") and gives its icon, Store app or not.
+pub fn all_apps() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    unsafe {
+        let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&hs("shell:AppsFolder"), None::<&IBindCtx>) else { return out };
+        let Ok(en) = folder.BindToHandler::<_, IEnumShellItems>(None::<&IBindCtx>, &BHID_EnumItems) else { return out };
+        let text = |it: &IShellItem, how| it.GetDisplayName(how).ok().map(|p| { let s = p.to_string().unwrap_or_default(); CoTaskMemFree(Some(p.0 as _)); s });
+        loop {
+            let (mut got, mut n) = ([None], 0u32);
+            if en.Next(&mut got, Some(&mut n)).is_err() || n == 0 { break; }
+            let Some(it) = got[0].take() else { break };
+            let (Some(name), Some(id)) = (text(&it, SIGDN_NORMALDISPLAY), text(&it, SIGDN_PARENTRELATIVEPARSING)) else { continue };
+            if launchable(&name, &id) { out.push((name, id)); }
+        }
+    }
+    out.sort_by_key(|(n, _)| n.to_lowercase());
+    out.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
+    out
+}
+fn launchable(name: &str, id: &str) -> bool {
+    let (n, i) = (name.to_lowercase(), id.to_lowercase());
+    !n.trim().is_empty()
+        && !["uninstall", "desinstal", "readme", "leia-me", "leiame", "website", "site da web"].iter().any(|s| n.contains(s))
+        && ![".url", ".chm", ".txt", ".pdf", ".htm", ".html", ".hlp", ".rtf", ".log"].iter().any(|e| i.ends_with(e))
+        && !i.starts_with("http")
+}
+/// "appicon <parsing name>": its icon for Start's grid, as Msg::Icon under the key "@<parsing name>"
+pub fn app_icon(id: &str) {
+    if let Some(i) = icon(&format!("shell:AppsFolder\\{id}")) { say(Msg::Icon { key: format!("@{id}"), w: i.w, h: i.h, px: i.px }); }
+}
+/// "power lock|sleep|restart|shutdown|signout": Start's power button. No console window flashes for shutdown.exe.
+pub fn power(what: &str) {
+    use std::os::windows::process::CommandExt;
+    let run = |exe: &str, args: &[&str]| { let _ = std::process::Command::new(exe).args(args).creation_flags(0x0800_0000).spawn(); };
+    match what.trim() {
+        "lock" => run("rundll32.exe", &["user32.dll,LockWorkStation"]),
+        "sleep" => unsafe { let _ = windows::Win32::System::Power::SetSuspendState(false, false, false); },
+        "restart" => run("shutdown.exe", &["/r", "/t", "0"]),
+        "shutdown" => run("shutdown.exe", &["/s", "/hybrid", "/t", "0"]),
+        "signout" => run("shutdown.exe", &["/l"]),
+        _ => {}
+    }
+}
 /// "mediaapp": the app behind the media session (the dock's album art) comes to the front
 pub fn media_app() {
     use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as M;
@@ -628,15 +688,15 @@ fn monitor_rect(m: HMONITOR) -> Option<RECT> {
 }
 /// Omega's own pages (customization panel, RAM panel, installer: Edge app windows titled by the page) are in front: the
 /// dock stays up over them, so the changes made there can be seen on it (2026-12-08)
-fn omega_page_in_front() -> bool {
-    let t = title_of(unsafe { GetForegroundWindow() });
-    ["Omega · ", "Omega RAM", "Instalar o Omega", "Desinstalar o Omega"].iter().any(|p| t.starts_with(p))
-}
+fn omega_page_in_front() -> bool { omega_page(&title_of(unsafe { GetForegroundWindow() })) }
+fn omega_page(title: &str) -> bool { ["Omega · ", "Omega RAM", "Instalar o Omega", "Desinstalar o Omega"].iter().any(|p| title.starts_with(p)) }
 
 /// QUNS_RUNNING_D3D_FULL_SCREEN (3), QUNS_PRESENTATION_MODE (4), or QUNS_BUSY (2) that isn't just a maximized window
 /// (with the taskbar hidden, the shell calls any maximized window "busy"); plus borderless full screen.
 pub fn fullscreen() -> bool {
-    let shell = unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s.0 == 3 || s.0 == 4 || (s.0 == 2 && !unsafe { IsZoomed(GetForegroundWindow()) }.as_bool()));
+    let fg = unsafe { GetForegroundWindow() };
+    if shell_ui(fg) { return false; } // Start / Search open: whatever is under them, the dock stays
+    let shell = unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s.0 == 3 || s.0 == 4 || (s.0 == 2 && !unsafe { IsZoomed(fg) }.as_bool()));
     shell || borderless()
 }
 /// Borderless "windowed full screen" (Rocket League, most modern games): a foreground window without a title bar covering
@@ -644,7 +704,7 @@ pub fn fullscreen() -> bool {
 fn borderless() -> bool {
     unsafe {
         let h = GetForegroundWindow();
-        if h.is_invalid() || SHELL_CLASSES.contains(&class_of(h).as_str()) { return false; }
+        if h.is_invalid() || shell_ui(h) { return false; }
         if GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 || IsZoomed(h).as_bool() { return false; } // maximized frameless apps aren't games
         let (Some(m), mut r) = (monitor_rect(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)), RECT::default()) else { return false };
         GetWindowRect(h, &mut r).is_ok() && r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
@@ -660,7 +720,7 @@ fn maximized_foreground() -> bool {
         let mut result = false;
         enum_windows(|h| {
             if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || ex_style(h) & WS_EX_TOOLWINDOW.0 != 0 || cloaked(h) { return true; }
-            if MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != primary || SHELL_CLASSES.contains(&class_of(h).as_str()) { return true; }
+            if MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != primary || shell_ui(h) { return true; }
             let mut r = RECT::default();
             if GetWindowRect(h, &mut r).is_err() { return true; }
             let (w, ht) = ((r.right - r.left) as i64, (r.bottom - r.top) as i64);
@@ -675,7 +735,8 @@ fn chrome_loop() {
     let mut last: Option<(bool, bool)> = None;
     loop {
         if RESEND_CHROME.swap(false, Relaxed) { last = None; }
-        let (maxed, fs) = (maximized_foreground() && !omega_page_in_front(), fullscreen());
+        // Start / Search open over a maximized app: the dock stays up with them, like the taskbar did
+        let (maxed, fs) = (maximized_foreground() && !omega_page_in_front() && !shell_ui(unsafe { GetForegroundWindow() }), fullscreen());
         FULLSCREEN.store(fs, Relaxed);
         if last.map(|l| l.0) != Some(maxed) { say(Msg::Chrome { maxed }); }
         if last.map(|l| l.1) != Some(fs) { say(Msg::Fullscreen(fs)); }
@@ -694,9 +755,12 @@ const GAME_DIRS: [&str; 8] = [r"\steamapps\common\", r"\epic games\", r"\riot ga
 const LAUNCHER_DIRS: [&str; 6] = [r"\riot client\", r"\epic games\launcher\", r"\epic online services\", r"\wallpaper_engine\", r"\battle.net\", r"\minecraft launcher\"];
 /// + the folders and programs added (or excluded) in the customization panel
 pub fn is_game_path(path: &str) -> bool { crate::settings::is_game(path, &GAME_DIRS, &LAUNCHER_DIRS) }
-/// only the game IN FRONT counts (Alt+Tab out of a game gives the normal desktop back): one kernel lookup per second
+/// only the game IN FRONT counts (Alt+Tab out of a game gives the normal desktop back): one kernel lookup per second.
+/// A game folder (or the panel's list), or exclusive full screen (D3D). Not any window that merely covers the screen:
+/// Opera GX, maximized by itself, is a frameless 0,0-1920,1080 window, and as a "game" it took the dock's bottom edge,
+/// the previews, Win+1..9 and Windows' animations away (2026-12-09). Such a window still hides the dock (fullscreen()).
 fn game_in_front() -> bool {
-    fullscreen() || is_game_path(&image_path(pid_of(unsafe { GetForegroundWindow() })))
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s.0 == 3) || is_game_path(&image_path(pid_of(unsafe { GetForegroundWindow() })))
 }
 
 #[derive(Default)]
@@ -842,6 +906,9 @@ unsafe extern "system" fn win_event(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32
     // goes back above it. The C# agent did this ("raise"); the Rust port had lost it and the dock looked frozen under the
     // taskbar until the cursor left the bottom edge (2026-12-08)
     if ev == 0x3 && matches!(class_of(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow") { crate::post(crate::dock::WM_RAISE); }
+    // ...and while the auto-hidden taskbar slides up or shows (it rises over every topmost window): its 54 px, invisible,
+    // sat on the dock's icons, and a click only landed above them (2026-12-10)
+    if matches!(ev, 0x800B | 0x8002) && matches!(class_of(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") { crate::post(crate::dock::WM_RAISE); }
     let may_add = matches!(ev, 0x8002 | 0x8018 | 0x0003 | 0x0017 | 0x000B);
     if may_add {
         if ev >= 0x8000 && unsafe { GetAncestor(h, GA_ROOT) } != h { return; }

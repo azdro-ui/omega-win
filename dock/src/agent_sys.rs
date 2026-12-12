@@ -481,17 +481,31 @@ pub fn open_drive(l: char) {
 // ---------- Recycle Bin ----------
 
 static TRASH: AtomicI32 = AtomicI32::new(-1); // -1 unknown, 0 empty, 1 full
-pub fn trash_resend() { TRASH.store(-1, Relaxed); }
+/// the dock is on screen: only then is the bin worth asking about (a query costs 5-7 ms; every 3 s while hidden behind
+/// a maximized app it was most of the dock's idle CPU, stress test 2026-12-10). Asked again the moment it comes up.
+pub static DOCK_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static RESENT: AtomicBool = AtomicBool::new(false);
+pub fn trash_resend() { TRASH.store(-1, Relaxed); RESENT.store(true, Relaxed); }
 pub fn check_trash() {
     use windows::Win32::UI::Shell::*;
     let mut q = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
     if unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut q) }.is_err() { return; }
-    let now = (q.i64NumItems > 0) as i32;
-    if TRASH.swap(now, Relaxed) != now { say(Msg::Trash(now == 1)); }
+    TRASH.store((q.i64NumItems > 0) as i32, Relaxed);
+    // its basket shows how much is inside: a change of count or size (to the MB) is news, as is a resend (-1)
+    static SEEN: std::sync::Mutex<Option<(i64, i64)>> = std::sync::Mutex::new(None);
+    let now = (q.i64NumItems, q.i64Size >> 20);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if *seen != Some(now) || RESENT.swap(false, Relaxed) { *seen = Some(now); say(Msg::Trash { items: q.i64NumItems, bytes: q.i64Size }); }
 }
 /// flags 0: Windows asks "are you sure"
 pub fn trash_empty() {
     if TRASH.load(Relaxed) == 1 { unsafe { let _ = windows::Win32::UI::Shell::SHEmptyRecycleBinW(HWND::default(), PCWSTR::null(), 0); } }
+    check_trash();
+}
+/// "trashempty!": the deck already asked (held to confirm, alerta.rs): no Windows box this time
+pub fn trash_empty_now() {
+    use windows::Win32::UI::Shell::*;
+    if TRASH.load(Relaxed) == 1 { unsafe { let _ = SHEmptyRecycleBinW(HWND::default(), PCWSTR::null(), SHERB_NOCONFIRMATION); } }
     check_trash();
 }
 /// "trash <path>": a file or folder dropped on the bin goes to the Recycle Bin (recoverable), never deleted for good
@@ -631,7 +645,11 @@ impl Habits {
     }
 }
 #[derive(Default)]
-struct HabitState { habits_at: Option<std::time::SystemTime>, habits: Option<Habits>, fg_app: String, last_dev: Option<String>, auto: Option<(String, String, String, Instant)>, quiet_until: Option<Instant>, last_auto: HashMap<String, Instant> }
+struct HabitState { habits_at: Option<std::time::SystemTime>, habits: Option<Habits>, fg_app: String, last_dev: Option<String>, auto: Option<(String, String, String, Instant)>, quiet_until: Option<Instant>, last_auto: HashMap<String, Instant>, fg_win: isize, looked: Option<Instant> }
+/// Windows' default output changed (audio.rs hears it): habit_tick asks which one it is only then, when the app in front
+/// changes, or every 30 s as a safety net. The question is a call into the audio service: asked every second it was most
+/// of the hidden dock's CPU (2.7 ms/s, stress test 2026-12-10).
+pub static DEFAULT_OUT_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static HB: LazyLock<Mutex<HabitState>> = LazyLock::new(Default::default);
 fn habits_file() -> PathBuf { home().join(r".omega\habits.txt") }
 fn save_habits(h: &Habits) { let _ = std::fs::create_dir_all(home().join(".omega")); let _ = std::fs::write(habits_file(), h.text()); }
@@ -647,6 +665,11 @@ fn real_foreground_app() -> Option<String> {
 pub fn habit_tick() {
     if !crate::settings::flag("/audio/habits", true) { return; } // switched off in the panel: no learning, no switching
     let mut s = lock(&HB);
+    let fg_win = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize;
+    let out_changed = DEFAULT_OUT_CHANGED.swap(false, Relaxed);
+    if !out_changed && fg_win == s.fg_win && s.looked.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) { return; }
+    s.fg_win = fg_win;
+    s.looked = Some(Instant::now());
     // re-read when the file changes (the panel deletes habits there)
     let at = std::fs::metadata(habits_file()).and_then(|m| m.modified()).ok();
     if s.habits.is_none() || at != s.habits_at { s.habits = Some(Habits::parse(&std::fs::read_to_string(habits_file()).unwrap_or_default())); s.habits_at = at; }
@@ -820,5 +843,175 @@ mod tests {
         let mut q = windows::Win32::UI::Shell::SHQUERYRBINFO { cbSize: size_of::<windows::Win32::UI::Shell::SHQUERYRBINFO>() as u32, ..Default::default() };
         assert!(unsafe { windows::Win32::UI::Shell::SHQueryRecycleBinW(PCWSTR::null(), &mut q) }.is_ok());
         eprintln!("trash items: {}, default output: {:?}", q.i64NumItems, default_render_id());
+    }
+}
+
+// ---------- the Omega settings, through omega-ram's local API (the dock's Ajustes) ----------
+
+/// One request to omega-ram on this PC (127.0.0.1:47820): (status, body). Blocking, a few ms; agent threads only.
+fn omega_api(method: &str, path: &str, body: &str, token: &str) -> Option<(u16, String)> {
+    use std::io::{Read, Write};
+    let mut c = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], 47820).into(), Duration::from_millis(800)).ok()?;
+    let _ = c.set_read_timeout(Some(Duration::from_secs(4)));
+    let req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:47820\r\nX-Omega-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    c.write_all(req.as_bytes()).ok()?;
+    let mut out = Vec::new();
+    let _ = c.read_to_end(&mut out);
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let (head, rest) = text.split_once("\r\n\r\n")?;
+    let status = head.split(' ').nth(1)?.parse().ok()?;
+    Some((status, rest.to_string()))
+}
+static TOKEN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+fn omega_token(fresh: bool) -> String {
+    let mut t = TOKEN.lock().unwrap_or_else(|e| e.into_inner());
+    if fresh || t.is_empty() {
+        let got = omega_api("GET", "/api/token", "", "").filter(|(st, _)| *st == 200)
+            .and_then(|(_, b)| serde_json::from_str::<serde_json::Value>(&b).ok()?.get("token")?.as_str().map(String::from));
+        if let Some(g) = got { *t = g; }
+    }
+    t.clone()
+}
+/// "prefsget": everything the Ajustes show, read in one go off the UI thread
+pub fn prefs_get() {
+    std::thread::spawn(|| {
+        let get = |p: &str| omega_api("GET", p, "", "").filter(|(st, _)| *st == 200).map(|(_, b)| b).unwrap_or_default();
+        say(Msg::Prefs { prefs: get("/api/prefs"), state: get("/api/state"), update: get("/api/update") });
+    });
+}
+/// "prefspost <what> <path>\n<body>": a write, with the token (fetched again once if omega-ram restarted since)
+pub fn prefs_post(arg: &str) {
+    let arg = arg.to_string();
+    std::thread::spawn(move || {
+        let (line, body) = arg.split_once('\n').unwrap_or((&arg, ""));
+        let Some((what, path)) = line.split_once(' ') else { return };
+        if !path.starts_with("/api/") { return; }
+        let send = |tok: &str| omega_api("POST", path, body, tok).map(|(st, _)| st);
+        let mut st = send(&omega_token(false));
+        if st == Some(403) { st = send(&omega_token(true)); }
+        say(Msg::PrefsDone { what: what.to_string(), ok: st == Some(200) });
+    });
+}
+
+// ---------- Windows' own settings, for the deck's Configurações (ajustes.rs) ----------
+
+const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+const TOASTS: &str = r"Software\Microsoft\Windows\CurrentVersion\PushNotifications";
+const NIGHT: &str = r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";
+/// Windows' power modes (the overlay schemes): best power efficiency, balanced, best performance
+const POWER_MODES: [(&str, u128); 3] = [("eff", 0x961cc777_2547_4f9d_8174_7d86181b8a7a), ("bal", 0), ("perf", 0xded574b5_45a0_4f42_8737_46345c09c238)];
+
+/// Night light's state blob turned on or off. Undocumented format, stable since Windows 10 1903: byte 18 is 0x15 when
+/// on (0x13 off), and "on" carries two more bytes (0x10 0x00) after byte 22; a counter in bytes 10..15 must grow for
+/// Windows to take the change. Anything else: None (the deck then opens the Night light page instead of guessing).
+pub fn night_blob(data: &[u8], on: bool) -> Option<Vec<u8>> {
+    let is_on = match (data.len(), data.get(18)) { (43, Some(0x15)) => true, (41, Some(0x13)) => false, _ => return None };
+    if is_on == on { return Some(data.to_vec()); }
+    let mut out = if on { [&data[..23], &[0x10, 0x00][..], &data[23..]].concat() } else { [&data[..23], &data[25..]].concat() };
+    out[18] = if on { 0x15 } else { 0x13 };
+    if let Some(b) = out[10..15].iter_mut().find(|b| **b != 0xff) { *b += 1; }
+    Some(out)
+}
+fn reg_get_bin(sub: &str, val: &str) -> Option<Vec<u8>> {
+    let mut len = 0u32;
+    unsafe { k::RegGetValueW(HKCU, wz(sub).as_ptr(), wz(val).as_ptr(), 0x08, std::ptr::null_mut(), std::ptr::null_mut(), &mut len) };
+    if len == 0 || len > 4096 { return None; }
+    let mut buf = vec![0u8; len as usize];
+    (unsafe { k::RegGetValueW(HKCU, wz(sub).as_ptr(), wz(val).as_ptr(), 0x08, std::ptr::null_mut(), buf.as_mut_ptr() as _, &mut len) } == 0).then(|| { buf.truncate(len as usize); buf })
+}
+fn night_on() -> Option<bool> { reg_get_bin(NIGHT, "Data").and_then(|d| match (d.len(), d.get(18)) { (43, Some(0x15)) => Some(true), (41, Some(0x13)) => Some(false), _ => None }) }
+
+/// powrprof's overlay calls, loaded by hand (the GNU toolchain has no powrprof import library)
+fn power_fn(name: &[u8]) -> Option<usize> {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    unsafe {
+        let lib = LoadLibraryW(windows::core::w!("powrprof.dll")).ok()?;
+        GetProcAddress(lib, windows::core::PCSTR(name.as_ptr())).map(|f| f as usize)
+    }
+}
+fn power_mode() -> Option<&'static str> {
+    let f: extern "system" fn(*mut GUID) -> u32 = unsafe { std::mem::transmute(power_fn(b"PowerGetEffectiveOverlayScheme\0")?) };
+    let mut g = GUID::zeroed();
+    (f(&mut g) == 0).then(|| POWER_MODES.iter().find(|(_, u)| GUID::from_u128(*u) == g).map(|(n, _)| *n)).flatten()
+}
+fn set_power_mode(name: &str) {
+    let Some((_, u)) = POWER_MODES.iter().find(|(n, _)| *n == name) else { return };
+    let Some(p) = power_fn(b"PowerSetActiveOverlayScheme\0") else { return };
+    let f: extern "system" fn(*const GUID) -> u32 = unsafe { std::mem::transmute(p) };
+    f(&GUID::from_u128(*u));
+}
+
+fn radio(kind: windows::Devices::Radios::RadioKind) -> Option<windows::Devices::Radios::Radio> {
+    use windows::Devices::Radios::Radio;
+    let _ = Radio::RequestAccessAsync().and_then(|o| o.get());
+    Radio::GetRadiosAsync().and_then(|o| o.get()).ok()?.into_iter().find(|r| r.Kind().ok() == Some(kind))
+}
+fn radio_on(kind: windows::Devices::Radios::RadioKind) -> Option<bool> { radio(kind)?.State().ok().map(|s| s == windows::Devices::Radios::RadioState::On) }
+
+/// "winstate": what the deck's Configurações show of Windows itself
+pub fn win_state() {
+    std::thread::spawn(|| {
+        crate::agent_win::com_init(false);
+        use windows::Devices::Radios::RadioKind;
+        let v = serde_json::json!({
+            "dark": reg_get_dword(PERSONALIZE, "AppsUseLightTheme").map(|v| v == 0),
+            "notif": reg_get_dword(TOASTS, "ToastEnabled").map_or(true, |v| v != 0),
+            "night": night_on(),
+            "power": power_mode(),
+            "bt": radio_on(RadioKind::Bluetooth),
+            "wifi": radio_on(RadioKind::WiFi),
+        });
+        say(Msg::WinState(v.to_string()));
+    });
+}
+/// "winset <what> <value>": dark 1|0 · notif 1|0 · night 1|0 · power eff|bal|perf · bt 1|0 · wifi 1|0; then the state again
+pub fn win_set(arg: &str) {
+    let arg = arg.to_string();
+    std::thread::spawn(move || {
+        crate::agent_win::com_init(false);
+        use windows::Devices::Radios::{RadioKind, RadioState};
+        let (what, val) = arg.split_once(' ').unwrap_or((&arg, ""));
+        let on = val == "1";
+        match what {
+            "dark" => {
+                for v in ["AppsUseLightTheme", "SystemUsesLightTheme"] { reg_set_dword(PERSONALIZE, v, !on as u32); }
+                // the apps and the shell repaint in the new mode
+                let msg = wz("ImmersiveColorSet");
+                unsafe { let _ = windows::Win32::UI::WindowsAndMessaging::SendMessageTimeoutW(windows::Win32::UI::WindowsAndMessaging::HWND_BROADCAST, 0x001A, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(msg.as_ptr() as isize), windows::Win32::UI::WindowsAndMessaging::SMTO_ABORTIFHUNG, 300, None); }
+            }
+            "notif" => reg_set_dword(TOASTS, "ToastEnabled", on as u32),
+            "night" => {
+                match reg_get_bin(NIGHT, "Data").and_then(|d| night_blob(&d, on)) {
+                    Some(b) => unsafe { k::RegSetKeyValueW(HKCU, wz(NIGHT).as_ptr(), wz("Data").as_ptr(), 3, b.as_ptr() as _, b.len() as u32); },
+                    None => crate::agent_win::shell_open("ms-settings:nightlight", None, None),
+                }
+            }
+            "power" => set_power_mode(val),
+            "bt" | "wifi" => {
+                let kind = if what == "bt" { RadioKind::Bluetooth } else { RadioKind::WiFi };
+                if let Some(r) = radio(kind) { let _ = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|o| o.get()); }
+            }
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_millis(250)); // let Windows settle before reading back
+        win_state();
+    });
+}
+
+#[cfg(test)]
+mod win_tests {
+    use super::night_blob;
+    #[test]
+    fn night_light_blob_flips_both_ways() {
+        let mut off = vec![0x43u8; 41];
+        off[18] = 0x13;
+        for (i, b) in off[10..15].iter_mut().enumerate() { *b = 0x80 + i as u8; }
+        let on = night_blob(&off, true).unwrap();
+        assert_eq!((on.len(), on[18], on[23], on[24]), (43, 0x15, 0x10, 0x00));
+        assert_eq!(on[10], off[10] + 1, "the change counter moves");
+        let back = night_blob(&on, false).unwrap();
+        assert_eq!((back.len(), back[18]), (41, 0x13));
+        assert_eq!(&back[19..], &off[19..], "the rest is untouched");
+        assert!(night_blob(&[0u8; 30], true).is_none(), "an unknown format is left alone");
     }
 }

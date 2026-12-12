@@ -244,10 +244,10 @@
     <section id="visao">
       <h2>O que é o Omega-Win</h2>
       <p class="lead">Um conjunto de personalização e desempenho para o Windows 11. Cada parte é opcional, roda sem janela em segundo plano e tem um caminho de volta.</p>
-      <p>Você instala com um único arquivo, <code>omega-setup.exe</code>. O instalador mostra os componentes, você marca os que quer e ele faz o resto. O Omeguinha, o mascote, conduz tudo. Depois disso, tudo se ajusta no <a href="#painel">painel de personalização</a>, sem reiniciar nada.</p>
+      <p>Você instala com um único arquivo, <code>omega-setup.exe</code>. O instalador mostra os componentes, você marca os que quer e ele faz o resto. O Omeguinha, o mascote, conduz tudo. Depois disso, tudo se ajusta nos <a href="#painel">Ajustes do dock</a>, sem reiniciar nada.</p>
       <div class="grid">
         <a class="tile" href="#dock"><b><i>▭</i>Dock</b><small>Uma pílula no lugar da barra de tarefas: apps, música, rede, som, baterias e o Claude trabalhando. Arraste qualquer item para mudar de lugar.</small></a>
-        <a class="tile" href="#memoria"><b><i>▦</i>Motor de memória</b><small>Comprime a memória dos apps parados e libera RAM para o que você está usando. Traz o painel de personalização.</small></a>
+        <a class="tile" href="#memoria"><b><i>▦</i>Motor de memória</b><small>Comprime a memória dos apps parados e libera RAM para o que você está usando. Guarda e confere os Ajustes do dock.</small></a>
         <a class="tile" href="#claude"><b><i>✻</i>Claude no dock</b><small>O mascote do Claude Code encena no dock o que o Claude está fazendo agora.</small><span class="tag gray">precisa do Claude Code</span></a>
         <a class="tile" href="#rusty"><b><i>▤</i>Rusty Files</b><small>Um explorador de arquivos rápido, feito em Rust, baixado do GitHub oficial do projeto.</small></a>
         <a class="tile" href="#gpu"><b><i>▶</i>Camada da placa de vídeo</b><small>Acompanha a GPU NVIDIA nos jogos e aplica ajustes com backup e reversão.</small><span class="tag">pede permissão do Windows</span></a>
@@ -294,7 +294,7 @@
           <thead><tr><th>Componente</th><th>O que instala</th><th>Admin</th></tr></thead>
           <tbody>
             <tr><td><a href="#dock">Dock</a></td><td>O <code>omega-dock.exe</code>, que inicia com o Windows (tarefa “Omega-Win Dock”).</td><td>não</td></tr>
-            <tr><td><a href="#memoria">Motor de memória</a></td><td>O <code>omega-ram.exe</code>, que inicia com o Windows (tarefa “Omega-Win RAM”), com o painel ao vivo e o painel de personalização.</td><td>não</td></tr>
+            <tr><td><a href="#memoria">Motor de memória</a></td><td>O <code>omega-ram.exe</code>, que inicia com o Windows (tarefa “Omega-Win RAM”), com o painel ao vivo e o serviço que guarda os Ajustes do dock.</td><td>não</td></tr>
             <tr><td><a href="#claude">Claude no dock</a></td><td>Hooks do Omega no <code>~/.claude/settings.json</code>, mesclados com os seus. Antes, uma cópia do arquivo vai para <code>settings.json.omega-bak</code>.</td><td>não</td></tr>
             <tr><td><a href="#rusty">Rusty Files</a></td><td>O Rusty Files, baixado do release mais recente do projeto e instalado em silêncio, só para o seu usuário.</td><td>não</td></tr>
             <tr><td><a href="#gpu">Camada da placa de vídeo</a></td><td>O <code>omega-gpu.exe</code> (tarefa “Omega-Win GPU”) e o PresentMon, que mede os quadros nos jogos.</td><td>sim</td></tr>
@@ -347,14 +347,14 @@
 
       <h3>Os outros itens</h3>
       <div class="card">
-        <div class="row"><b>Iniciar</b><div>O logo do Windows, pintado no azul do Omega. Clique abre o menu Iniciar. O botão direito traz “Personalizar o Omega…” e “Restaurar a ordem da barra”.</div></div>
+        <div class="row"><b>Iniciar</b><div>O logo do Windows, pintado no azul do Omega. Clique estica o próprio dock para cima num painel: busca (é só digitar; Enter abre, Esc limpa e depois fecha, setas navegam), apps sugeridos (os que você mais abre por ali), todos os apps e, embaixo, os Ajustes do Omega (a engrenagem), Explorador e energia (bloquear, suspender, reiniciar, desligar, sair; reiniciar, desligar e sair pedem para segurar). A tecla do Windows continua abrindo o menu Iniciar do Windows. O botão direito traz “Personalizar o Omega…”, “Restaurar a ordem da barra” e “Menu Iniciar do Windows”.</div></div>
         <div class="row"><b>Música tocando</b><div>A capa do álbum do que está tocando. Clique traz o app que está tocando.</div></div>
         <div class="row"><b>Ícones ocultos (^)</b><div>Os ícones da bandeja dos apps em segundo plano, num painel acima da pílula.</div></div>
         <div class="row"><b>Rede, som, brilho</b><div>O estado de cada um. O som tem um painel com as saídas de áudio.</div></div>
         <div class="row"><b>Unidades</b><div>Pen drives e discos conectados.</div></div>
         <div class="row"><b>Ferramenta de Captura</b><div>Abre a captura de tela do Windows.</div></div>
         <div class="row"><b>Relógio</b><div>Hora e data. Clique abre as notificações.</div></div>
-        <div class="row"><b>Lixeira</b><div>Clique abre. O botão direito esvazia (o Windows pede confirmação). Arquivos soltos sobre ela vão para a Lixeira.</div></div>
+        <div class="row"><b>Lixeira</b><div>Um cesto com líquido dentro: quanto mais lixo, mais alta a onda, que rola devagar o tempo todo. Clique abre. O botão direito esvazia (o Windows pede confirmação) e a onda escoa até sumir. Arquivos soltos sobre ela vão para a Lixeira.</div></div>
         <div class="row"><b>Área de trabalho</b><div>Mostra a área de trabalho.</div></div>
       </div>
 
@@ -475,7 +475,7 @@
       <h3>Os dois painéis</h3>
       <div class="card">
         <div class="row"><b>Painel ao vivo</b><div><a href="http://127.0.0.1:47820/">http://127.0.0.1:47820/</a>: pressão, compressão, ações e sessões de jogo, em tempo real.</div></div>
-        <div class="row"><b>Personalização</b><div><a href="http://127.0.0.1:47820/settings">http://127.0.0.1:47820/settings</a>: veja <a href="#painel">o painel de personalização</a>.</div></div>
+        <div class="row"><b>Ajustes</b><div>Ficam no próprio dock: veja <a href="#painel">os Ajustes</a>.</div></div>
       </div>
       <p class="muted">Os dois só existem no seu computador e só abrem com o motor de memória rodando.</p>
     </section>
@@ -570,9 +570,10 @@ omega-gpu.exe --rule gamebar-presence off</code></pre>
 
     <!-- ===================================================== PAINEL -->
     <section id="painel">
-      <h2>Painel de personalização</h2>
-      <p class="lead">Tudo o que o Omega faz, ajustável num lugar só. As mudanças salvam sozinhas e valem na hora, sem reiniciar.</p>
-      <p><b>Para abrir</b>: botão direito no Iniciar do dock → <b>Personalizar o Omega…</b>. Ele abre numa janela de app do Edge, em <code>http://127.0.0.1:47820/settings</code>. O painel é servido pelo motor de memória, então precisa dele instalado.</p>
+      <h2>Ajustes</h2>
+      <p class="lead">Tudo o que o Omega faz, ajustável num lugar só, dentro do próprio dock. As mudanças salvam sozinhas e valem na hora, sem reiniciar.</p>
+      <p><b>Para abrir</b>: clique no logo do Windows no dock e depois na engrenagem, ou botão direito no logo → <b>Personalizar o Omega…</b>. O painel do Iniciar vira os Ajustes, no estilo dos Ajustes do iPhone: uma lista de telas com ícones coloridos; cada uma entra pela direita, e Esc, o botão ‹ ou o botão Voltar do mouse voltam. Os valores são guardados e conferidos pelo motor de memória, então ele precisa estar instalado. Um perfil de um clique (Jogo muito, Um pouco de tudo, Não jogo) fica no topo, e os ajustes técnicos aparecem em “Mostrar opções avançadas”.</p>
+      <p><b>Avisos que não têm volta</b> (esvaziar a Lixeira, reiniciar, desligar, sair da conta, restaurar os padrões, desinstalar) não abrem caixa do Windows: o dock mostra uma cápsula e pede para <b>segurar</b> o botão. Na Lixeira, o líquido do cesto escoa enquanto você segura; soltou antes, ele volta e nada acontece. Esc, Cancelar ou um clique fora desistem.</p>
       <div class="card">
         <div class="row"><b>Dock</b><div>Liga e desliga cada item da pílula (Lixeira, música, ícones ocultos, rede, som, brilho, unidades, Captura, relógio, baterias, Claude, área de trabalho). Ampliação dos ícones, esconder sobre janelas maximizadas, largura da borda que revela, prévias das janelas e o tempo até elas, contadores de notificação e <kbd>Win</kbd> + <kbd>1</kbd>…<kbd>9</kbd>. A pílula do Modo Omega, com um botão para tocá-la.</div></div>
         <div class="row"><b>Baterias</b><div>Quantos anéis aparecem, o nível de bateria baixa e um nome para cada dispositivo.</div></div>
@@ -642,7 +643,7 @@ omega-gpu.exe --rule gamebar-presence off</code></pre>
       <h3>Estrutura do repositório</h3>
       <div class="card">
         <div class="row"><span class="k"><code>dock/</code></span><div>O dock nativo em Rust (<code>omega-dock.exe</code>), com o agente de janelas, baterias, bandeja, mídia e o Claude no dock.</div></div>
-        <div class="row"><span class="k"><code>ram/</code></span><div>O motor de memória (<code>ram/core</code>, Rust), o painel ao vivo (<code>dashboard.html</code>), o painel de personalização (<code>settings.html</code>) e o Modo Console.</div></div>
+        <div class="row"><span class="k"><code>ram/</code></span><div>O motor de memória (<code>ram/core</code>, Rust), o painel ao vivo (<code>dashboard.html</code>), a API que guarda os Ajustes do dock (<code>core/src/prefs.rs</code>) e o Modo Console.</div></div>
         <div class="row"><span class="k"><code>gpu/</code></span><div>A camada da placa de vídeo (<code>gpu/core</code>, Rust) e as ferramentas de medição.</div></div>
         <div class="row"><span class="k"><code>setup/</code></span><div>O instalador (<code>omega-setup.exe</code>, Rust) e a página dele (<code>setup.html</code>), com o Omeguinha.</div></div>
         <div class="row"><span class="k"><code>scripts/</code></span><div>A camada do sistema (<code>apply-system.ps1</code>), a instalação dos mods do Windhawk e a reversão completa (<code>uninstall.ps1</code>).</div></div>
@@ -681,7 +682,7 @@ omega-gpu.exe --rule gamebar-presence off</code></pre>
       <details class="q"><summary>O dock não apareceu.</summary><div><p>Encoste o cursor na última linha de pixels da tela, no centro: com uma janela maximizada ou em tela cheia, o dock fica escondido. Se ele não vier, faça logoff e login de novo: a tarefa “Omega-Win Dock” o inicia com o Windows e o reabre em até 2 minutos se ele fechar.</p></div></details>
       <details class="q"><summary>Vejo a barra de tarefas do Windows junto com o dock.</summary><div><p>Quem esconde a barra nativa é o mod Windows 11 Taskbar Styler, do componente Visual do Windows. Instale esse componente, ou confira no app do Windhawk se o mod está ativado.</p></div></details>
       <details class="q"><summary>Um app parece travado depois de um jogo.</summary><div><p>Ele pode ter ficado congelado pelo Modo Console. Use a saída de emergência: <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>End</kbd>, ou o atalho “Sair do Modo Console” no Iniciar ou na área de trabalho. Também há o botão Descongelar tudo no painel. Reiniciar o PC sempre resolve.</p></div></details>
-      <details class="q"><summary>O painel de personalização não abre.</summary><div><p>Ele é servido pelo motor de memória. Confira se o componente Motor de memória está instalado e se a tarefa “Omega-Win RAM” existe no Agendador de Tarefas. Se a página disser que ficou desatualizada, recarregue: o motor reiniciou e gerou um token novo.</p></div></details>
+      <details class="q"><summary>Os Ajustes dizem que o motor de memória não respondeu.</summary><div><p>Os valores são guardados pelo motor de memória. Confira se o componente Motor de memória está instalado e se a tarefa “Omega-Win RAM” existe no Agendador de Tarefas. Feche e abra os Ajustes de novo depois que ele voltar.</p></div></details>
       <details class="q"><summary>A opção da placa de vídeo, ou a do Claude, aparece desativada.</summary><div><p>A camada da placa de vídeo só funciona com uma placa NVIDIA, e o Claude no dock precisa do Claude Code instalado no seu usuário. Sem eles, o instalador desativa essas opções.</p></div></details>
       <details class="q"><summary>Quero desfazer tudo, mesmo sem o desinstalador.</summary><div><p>Num PowerShell, dentro da pasta <code>%USERPROFILE%\.omega\app</code> (ou do repositório), rode:</p><pre><code>.\scripts\uninstall.ps1                <span class="c"># desfaz dock, memória, GPU, Modo Console, mods e visual (1 UAC)</span>
 .\scripts\uninstall.ps1 -RemoveTools   <span class="c"># e também desinstala o Windhawk e o Nilesoft Shell (e o Zebar, se houver)</span></code></pre></div></details>

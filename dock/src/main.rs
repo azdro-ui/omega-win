@@ -89,9 +89,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_MOUSEWHEEL => {
             let mut p = POINT { x: lo(lp) as i32, y: hi(lp) as i32 }; // screen coordinates
             unsafe { let _ = ScreenToClient(hwnd, &mut p); }
-            d.wheel(p.x as f32, ((wp.0 >> 16) & 0xffff) as i16);
+            d.wheel(p.x as f32, p.y as f32, ((wp.0 >> 16) & 0xffff) as i16);
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        // the Start panel's search field (the dock takes the keyboard only while it is open)
+        WM_KEYDOWN => { if !d.key_down(wp.0 as u32) { return unsafe { DefWindowProcW(hwnd, msg, wp, lp) }; } }
+        WM_CHAR => d.char_in(wp.0 as u32),
+        WM_ACTIVATE => { d.on_activate(wp.0 & 0xffff != 0); return unsafe { DefWindowProcW(hwnd, msg, wp, lp) }; } // it also gives the keyboard focus
         WM_AGENT => d.on_agent(),
         WM_AUDIO => d.on_audio(),
         WM_NET => d.on_net(),
@@ -99,6 +103,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_TRAY => d.on_tray(),
         WM_DEMO => d.omega_show(),
         WM_RAISE => d.raise_top(true),
+        crate::dock::WM_PROBE => d.probe(wp.0),
+        crate::dock::WM_AJUSTES => d.open_ajustes(),
         WM_TIMER => d.on_timer(wp.0),
         WM_DISPLAYCHANGE | WM_DPICHANGED => d.set_scale(unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0),
         WM_DESTROY => {
@@ -146,6 +152,11 @@ impl drop::DropSink for Drops {
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--claude-hook") { std::process::exit(claude::hook_main()); }
+    if args.get(1).map(String::as_str) == Some("--ajustes") {
+        // "omega-dock --ajustes": the running dock opens its Ajustes (the Omega settings)
+        unsafe { if let Ok(h) = FindWindowW(w!("OmegaDock"), None) { let _ = PostMessageW(h, crate::dock::WM_AJUSTES, WPARAM(0), LPARAM(0)); } }
+        return Ok(());
+    }
     if args.get(1).map(String::as_str) == Some("--demo") {
         // "omega-dock --demo": the running dock plays the Modo Omega pill (to see it without a game)
         unsafe { if let Ok(h) = FindWindowW(w!("OmegaDock"), None) { let _ = PostMessageW(h, WM_DEMO, WPARAM(0), LPARAM(0)); } }
@@ -176,6 +187,7 @@ fn main() -> Result<()> {
         if let Some(d) = dock() {
             d.hide_zebar();
             d.start_agent();
+            dock::taskbar_clickthrough(true);
         }
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 

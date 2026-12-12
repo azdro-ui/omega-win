@@ -109,7 +109,7 @@ grava folhas de contato em `%TEMP%\omega-frames`.
 O logo é o **Ω de pixel**: o Ω montado numa grade de 8 × 8 blocos, no idioma da pixel art das animações, com o nome OMEGA em
 letras de pixel desenhadas para ele. O guia de uso está em `brand/logo/GUIA.md`; os mestres, as variantes, os ícones e a
 apresentação estão em `brand/logo/final/` (refeitos por `kit.py`). Já está aplicado em:
-- o cabeçalho do painel de personalização e o ícone das abas dos dois painéis;
+- o ícone das abas do painel ao vivo;
 - o ícone das notificações (`%USERPROFILE%\.omega\omega-toast.png`);
 - o Omeguinha do instalador (`setup/`);
 - o Omeguinha da pílula do Modo Omega, que é o mesmo Ω com olhos.
@@ -130,12 +130,14 @@ Mouse e revelar (07/12/2026):
 - O mouse só conta dentro da pílula e dos ícones ampliados logo acima dela. A parte transparente da janela não reage nem
   segura cliques.
 
-### Painel de personalização (07/12/2026)
-`http://127.0.0.1:47820/settings`. Para abrir: clique direito no botão Iniciar do dock → "Personalizar o Omega…", que abre numa
-janela de app do Edge. O painel é servido pelo motor de RAM (`ram/settings.html`, `ram/core/src/prefs.rs`) com as mesmas travas do
-painel ao vivo: só loopback e token por execução, e o servidor confere tipo, limite e formato de cada valor antes de gravar.
-Visual no estilo Anthropic (marfim, títulos em serifa, versão escura automática) com o azul `#3884fc`. Tudo salva sozinho e vale
-na hora, sem reiniciar.
+### Ajustes (no dock desde 11/12/2026; antes, um painel web de 07/12/2026)
+Dentro do painel do Iniciar do dock (`dock/src/ajustes.rs`): engrenagem no rodapé, botão direito no Iniciar → "Personalizar o
+Omega…", ou `omega-dock --ajustes` (WM_APP + 9, usado pelo último botão do instalador). Telas no estilo dos Ajustes do iPhone, com
+os mesmos textos e opções da antiga página `ram/settings.html` (removida; `/settings` agora só diz onde os ajustes foram). O dock
+lê e grava pela mesma API do motor de RAM (`ram/core/src/prefs.rs`): só loopback, token por execução (agora em `/api/token`), e o
+servidor confere tipo, limite e formato de cada valor antes de gravar. Tudo salva sozinho e vale na hora, sem reiniciar.
+Ações sem volta (esvaziar a Lixeira, reiniciar, desligar, sair, restaurar padrões, desinstalar) pedem para segurar um botão numa
+cápsula que sai do dock (`dock/src/alerta.rs`), no lugar das caixas do Windows.
 - **Dock**:
   - Cada item da pílula liga e desliga: Lixeira, música, ícones ocultos, rede, som, brilho, unidades, Captura, relógio, baterias,
     Claude e área de trabalho.

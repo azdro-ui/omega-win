@@ -4,6 +4,7 @@
 //! follows the mouse is learnt from the frames themselves (calib.rs). The layer never takes focus or clicks and is
 //! excluded from screen captures, so the game stays in front and the Turbo never captures itself. See README.md.
 mod calib;
+mod motion;
 mod game;
 mod input;
 mod testgame;
@@ -30,6 +31,26 @@ pub fn now100() -> i64 {
     (c as i128 * 10_000_000 / f as i128) as i64
 }
 
+/// The Turbo's GPU work goes ahead of the game's (2026-12-11: with the game holding the GPU, the Turbo's tiny draw
+/// waited behind a whole game frame: Present 4 ms median, 13 ms p95, half the refreshes missed). Two levers that need no
+/// administrator: the device's GPU thread priority, and the process's GPU scheduling class. Returns what took.
+fn gpu_first(dxgi: &IDXGIDevice) -> String {
+    let mut got = vec![];
+    // the highest the system accepts, from 7 down
+    if let Some(p) = (1..=7).rev().find(|p| unsafe { dxgi.SetGPUThreadPriority(*p) }.is_ok()) { got.push(format!("prioridade de GPU {p}")); }
+    unsafe {
+        use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        if let Ok(lib) = LoadLibraryW(w!("gdi32.dll")) {
+            if let Some(f) = GetProcAddress(lib, s!("D3DKMTSetProcessSchedulingPriorityClass")) {
+                let f: extern "system" fn(HANDLE, i32) -> i32 = std::mem::transmute(f);
+                // 5 realtime (needs administrator), 4 high, 3 above normal
+                if let Some(c) = [5, 4, 3].into_iter().find(|c| f(GetCurrentProcess(), *c) >= 0) { got.push(format!("classe de GPU {}", ["", "", "", "acima do normal", "alta", "tempo real"][c as usize])); }
+            }
+        }
+    }
+    if got.is_empty() { "sem prioridade de GPU".into() } else { got.join(", ") }
+}
+
 pub fn device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     let (mut d, mut c) = (None, None);
     unsafe { D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c))? };
@@ -40,7 +61,7 @@ pub fn device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
 pub const STAMP_BITS: i32 = 64;
 pub const STAMP_PX: i32 = 4;
 
-struct Opts { sim: bool, warp: bool, hud: bool, flat: bool, predict: f64, margin: i64, secs: f64, auto: bool, upscale: Option<bool> }
+struct Opts { no_priority: bool, flow: bool, pano: bool, walk: bool, objects: bool, sim: bool, warp: bool, hud: bool, flat: bool, predict: f64, margin: i64, secs: f64, auto: bool, upscale: Option<bool> }
 
 fn main() {
     unsafe { let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
@@ -48,12 +69,13 @@ fn main() {
     let flag = |k: &str| a.iter().any(|x| x == k);
     let arg = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
     let num = |k: &str, d: f64| arg(k).and_then(|v| v.parse().ok()).unwrap_or(d);
-    let r = if flag("--testgame") { testgame::run(num("--fps", 40.0), flag("--fullscreen"), num("--secs", 15.0), flag("--sim")) }
+    let extras = testgame::Extras { walk: flag("--walk"), objects: flag("--objects"), load: num("--load", 0.0) as u32 };
+    let r = if flag("--testgame") { testgame::run(num("--fps", 40.0), flag("--fullscreen"), num("--secs", 15.0), flag("--sim"), extras) }
         else if let Some(t) = arg("--pass").or_else(|| arg("--hwnd").map(|h| format!("#{h}"))) {
             // --hwnd <n> --auto: started by the dock when a game comes to the front; runs until the game closes
             let auto = flag("--auto");
             let upscale = if flag("--upscale") { Some(true) } else if flag("--no-upscale") { Some(false) } else { None };
-            pass(&t, Opts { sim: flag("--sim"), warp: !flag("--no-warp"), hud: !flag("--no-hud"), flat: flag("--flat"), predict: num("--predict", 0.0),
+            pass(&t, Opts { no_priority: flag("--no-priority"), flow: !flag("--no-flow"), pano: !flag("--no-pano"), walk: extras.walk, objects: extras.objects, sim: flag("--sim"), warp: !flag("--no-warp"), hud: !flag("--no-hud"), flat: flag("--flat"), predict: num("--predict", 0.0),
                 margin: (num("--margin", 1.0) * 1e4) as i64, secs: if auto { 0.0 } else { num("--secs", 20.0) }, auto, upscale })
         }
         else if flag("--list") { for (_, t) in windows_list() { println!("{t}"); } Ok(()) }
@@ -153,7 +175,9 @@ fn pct(v: &[f64], p: f64) -> f64 {
 
 /// one real frame as the Turbo saw it
 #[derive(Clone, Copy, Default)]
-struct Real { id: u64, arrive: i64, present: i64, sample: i64, dx: f32, dy: f32, moved: bool, dxl: f32, dxr: f32 }
+struct Real { id: u64, arrive: i64, present: i64, sample: i64, dx: f32, dy: f32, moved: bool,
+    /// the share of the picture's blocks that agree on the turn
+    agree: f32 }
 /// one frame the Turbo showed
 #[derive(Clone, Copy)]
 struct Shown { vb: i64, call: i64, done: i64, frame: u64, yaw: f32, f: f32 }
@@ -178,26 +202,34 @@ struct Shared {
     fps: f64,
     /// seconds: in all, with the layer showing, and hidden because: still learning / game already fast / a menu,
     /// a cursor or another window in front
-    time: [f64; 5],
+    time: [f64; 7],
     state: &'static str,
+    /// when the state changed and to what (the session's log)
+    changes: Vec<(i64, &'static str)>,
     /// the layer's size the last time it drew, and the game picture's (they differ when upscaling)
     out: ((i32, i32), (i32, i32)),
+    /// Turbo 2's switches: the left-over motion (objects, walking) and the panorama for revealed edges
+    flow: bool, pano: bool,
+    /// the panorama's age stamp of the newest real frame (1..255)
+    stamp: u8,
+    /// the moving object's edges as shown (test target with --objects): (when on screen, left, right) in px
+    obj: Vec<(i64, f32, f32)>,
 }
 // D3D objects are used from the capture and presenter threads; the device is multithread-protected
 unsafe impl Send for Shared {}
 
 /// what the capture thread keeps between frames: read-back textures (two slots: each is read one frame later, so the
-/// read never waits for the GPU) and the previous picture profiles
+/// read never waits for the GPU), the previous small picture, and the last left-over motion per block
 struct Cap {
-    slots: [Option<Slot>; 2], i: usize, prof: Option<(u64, Vec<f32>, Vec<f32>)>, learn: Option<warp::Learn>,
+    slots: [Option<Slot>; 2], i: usize, prev: Option<(u64, i64, motion::Lum)>, learn: Option<warp::Learn>,
+    lock: Vec<f32>, resid: Vec<(f32, f32)>, focals: Vec<f32>,
 }
-struct Slot { id: u64, arrive: i64, size: (i32, i32), stamp: ID3D11Texture2D, bh: ID3D11Texture2D, bv: ID3D11Texture2D }
+struct Slot { id: u64, arrive: i64, size: (i32, i32), stamp: ID3D11Texture2D, small: ID3D11Texture2D }
 unsafe impl Send for Cap {}
 
-const BAND: i32 = 32;
-
-fn staging(dev: &ID3D11Device, w: i32, h: i32) -> Result<ID3D11Texture2D> {
-    let d = D3D11_TEXTURE2D_DESC { Width: w as u32, Height: h as u32, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+fn staging(dev: &ID3D11Device, w: i32, h: i32) -> Result<ID3D11Texture2D> { staging_fmt(dev, w, h, DXGI_FORMAT_B8G8R8A8_UNORM) }
+fn staging_fmt(dev: &ID3D11Device, w: i32, h: i32, fmt: DXGI_FORMAT) -> Result<ID3D11Texture2D> {
+    let d = D3D11_TEXTURE2D_DESC { Width: w as u32, Height: h as u32, MipLevels: 1, ArraySize: 1, Format: fmt,
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_STAGING, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, ..Default::default() };
     let mut t = None; unsafe { dev.CreateTexture2D(&d, None, Some(&mut t))? }; Ok(t.unwrap())
 }
@@ -212,13 +244,6 @@ fn with_map<R>(ctx: &ID3D11DeviceContext, t: &ID3D11Texture2D, f: impl FnOnce(&[
         ctx.Unmap(t, 0);
         Some(r)
     }
-}
-
-/// brightness profile of a band: one value per column (horizontal band) or per row (vertical band), every 2nd pixel
-fn profile(px: &[u8], pitch: usize, w: usize, h: usize, along_x: bool) -> Vec<f32> {
-    let lum = |x: usize, y: usize| { let p = &px[y * pitch + x * 4..]; 0.25 * p[2] as f32 + 0.5 * p[1] as f32 + 0.25 * p[0] as f32 };
-    if along_x { (0..w / 2).map(|i| (0..h).map(|y| lum(i * 2, y)).sum::<f32>() / h as f32).collect() }
-    else { (0..h / 2).map(|j| (0..w).map(|x| lum(x, j * 2)).sum::<f32>() / w as f32).collect() }
 }
 
 fn stamps(px: &[u8], pitch: usize) -> Option<(i64, i64)> {
@@ -255,10 +280,30 @@ fn monitor_rect(h: HWND) -> RECT {
         mi.rcMonitor
     }
 }
-/// a mouse cursor showing over the game: a menu, the map, a shop (in play, shooters hide it)
+/// a mouse cursor showing over the game: a menu, the map, a shop. In play, games hide it in ways that don't all clear
+/// CURSOR_SHOWING (2026-12-11: a session stayed hidden 99% of the time): an empty cursor, or the cursor held in a tiny
+/// clip rectangle (the usual mouse-look) count as no cursor.
 fn cursor_over(r: &RECT) -> bool {
     let mut ci = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
-    unsafe { GetCursorInfo(&mut ci).is_ok() && ci.flags.0 & CURSOR_SHOWING.0 != 0 && ci.ptScreenPos.x >= r.left && ci.ptScreenPos.x < r.right && ci.ptScreenPos.y >= r.top && ci.ptScreenPos.y < r.bottom }
+    unsafe {
+        if GetCursorInfo(&mut ci).is_err() || ci.flags.0 & CURSOR_SHOWING.0 == 0 || ci.hCursor.is_invalid() { return false; }
+        let p = ci.ptScreenPos;
+        if p.x < r.left || p.x >= r.right || p.y < r.top || p.y >= r.bottom { return false; }
+        let mut clip = RECT::default();
+        !(GetClipCursor(&mut clip).is_ok() && clip.right - clip.left < 64 && clip.bottom - clip.top < 64)
+    }
+}
+/// the game is in front: its window, or another window of the same program (some engines put a child or a second
+/// top-level window in front of the one that renders)
+fn in_front(target: HWND) -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg == target { return true; }
+        let (mut a, mut b) = (0u32, 0u32);
+        GetWindowThreadProcessId(fg, Some(&mut a));
+        GetWindowThreadProcessId(target, Some(&mut b));
+        a != 0 && a == b
+    }
 }
 fn area(r: &RECT) -> i64 { ((r.right - r.left) as i64).max(0) * ((r.bottom - r.top) as i64).max(0) }
 
@@ -276,6 +321,7 @@ fn pass(want: &str, o: Opts) -> Result<()> {
     unsafe {
         let _ = ctx.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
         let dxgi: IDXGIDevice = dev.cast()?;
+        if !o.no_priority { println!("{}", gpu_first(&dxgi)); }
         let rtdev: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast()?;
         let item: GraphicsCaptureItem = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForWindow(target)?;
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&rtdev, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, item.Size()?)?;
@@ -300,10 +346,10 @@ fn pass(want: &str, o: Opts) -> Result<()> {
 
         let shared = Arc::new(Mutex::new(Shared { fr: None, size: (0, 0), frame: 0, arrive: 0, focal: None, fit: None, live: None, saved, ok_now: true,
             upscale: upscale_cli.unwrap_or(game::flag(&settings, "/turbo/upscale", false)), reals: vec![], shown: vec![], stop: false, hud_check: (0, 0), fps: 0.0,
-            time: [0.0; 5], state: "aprendendo", out: ((0, 0), (0, 0)) }));
+            time: [0.0; 7], state: "aprendendo", changes: vec![], out: ((0, 0), (0, 0)), flow: o.flow, pano: o.pano, stamp: 1, obj: vec![] }));
 
         // ---- capture thread: keep the newest real frame, measure how the picture moved, learn the mouse → camera fit
-        let cap = Mutex::new(Cap { slots: [None, None], i: 0, prof: None, learn: None });
+        let cap = Mutex::new(Cap { slots: [None, None], i: 0, prev: None, learn: None, lock: vec![], resid: vec![], focals: vec![] });
         let (sh, m2, env) = (shared.clone(), mouse.clone(), SendBox((dev.clone(), ctx.clone(), rtdev.clone(), target)));
         let pool_size = Mutex::new(item.Size()?);
         pool.FrameArrived(&TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |fp, _| {
@@ -325,6 +371,7 @@ fn pass(want: &str, o: Opts) -> Result<()> {
         let (warp_on, predict, margin, use_hud, flat, sim) = (o.warp, o.predict, o.margin, o.hud, o.flat, o.sim);
         let presenter = std::thread::spawn(move || -> Result<()> {
             let (d2, c2, sc, layer, target) = env.take();
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); // the refresh deadline is its whole job
             let (mut visible, mut switched, mut last_t) = (false, 0i64, now100());
             let warp = warp::Warp::new(&d2)?;
             let timer = CreateWaitableTimerExW(None, PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0)?;
@@ -332,6 +379,9 @@ fn pass(want: &str, o: Opts) -> Result<()> {
             // the crosshair check (test target only): a 48×48 copy of the centre, read a few frames later
             let check = staging(&d2, 48, 48)?;
             let (mut pending, mut n) = (false, 0u64);
+            // the moving object check (--objects): one row below the crosshair, read a few frames later
+            let (mut row, mut row_at): (Option<(ID3D11Texture2D, i32)>, i64) = (None, 0);
+            let objects = o.objects;
             loop {
                 let Some((mut vb, per)) = vblank_after(now100()) else { std::thread::sleep(std::time::Duration::from_millis(1)); continue };
                 // ---- should the layer be up? Only when it helps:
@@ -348,7 +398,7 @@ fn pass(want: &str, o: Opts) -> Result<()> {
                 if s.stop { break; }
                 if s.fr.is_none() { drop(s); std::thread::sleep(std::time::Duration::from_millis(5)); continue; }
                 let upscale = s.upscale && area(&cr) * 10 < area(&mon) * 9;
-                let front = sim || GetForegroundWindow() == target;
+                let front = sim || in_front(target);
                 let cursor = !sim && cursor_over(&cr);
                 let ready = s.fit.is_some_and(|f| f.r >= calib::R_MIN);
                 let warping = warp_on && ready && s.ok_now;
@@ -356,9 +406,12 @@ fn pass(want: &str, o: Opts) -> Result<()> {
                 let want = !warp_on || (front && !cursor && (upscale || (warping && !fast)));
                 let dt = (t - last_t) as f64 / 1e7; last_t = t;
                 s.time[0] += dt;
-                let why = if want && visible { 1 } else if !front || cursor || (ready && !s.ok_now) { 4 } else if !ready { 2 } else { 3 };
+                // each reason on its own (they used to share one line, and a session hidden 99% of the time couldn't say why)
+                let why = if want && visible { 1 } else if !front { 4 } else if cursor { 5 } else if ready && !s.ok_now { 6 } else if !ready { 2 } else { 3 };
                 s.time[why] += dt;
-                s.state = ["", "Turbo ATIVO", "escondido: aprendendo o mouse", "escondido: o jogo já está rápido", "escondido: menu, cursor ou outra janela na frente"][why];
+                let state = STATES[why];
+                if state != s.state { s.changes.push((t, state)); }
+                s.state = state;
                 if !want && visible { visible = false; switched = t; let _ = ShowWindowAsync(layer, SW_HIDE); }
                 if want && !visible && t - switched > 10_000_000 { visible = true; switched = t; }
                 if !visible { drop(s); std::thread::sleep(std::time::Duration::from_millis(15)); continue; }
@@ -369,7 +422,7 @@ fn pass(want: &str, o: Opts) -> Result<()> {
                 let t = now100();
                 let mut s = sh.lock().unwrap();
                 if s.stop { break; }
-                let Some((src, mask)) = s.fr.as_ref().map(|f| (f.cur_srv.clone(), f.score_srv.clone())) else { continue };
+                if s.fr.is_none() { continue; }
                 let rect = if upscale { mon } else { cr };
                 let out = (rect.right - rect.left, rect.bottom - rect.top);
                 if out.0 < 16 || out.1 < 16 { continue; }
@@ -382,7 +435,7 @@ fn pass(want: &str, o: Opts) -> Result<()> {
                 let fitting = if upscale { warp::Fitting::upscale(size, out, 0.5) } else { warp::Fitting::same(size) };
                 // the focal length (field of view) once learnt; until then a very long one, which turns into a flat shift
                 let fl = s.focal.unwrap_or(size.0 as f64 * 50.0);
-                let (mut yaw, mut pitch) = (0f64, 0f64);
+                let (mut yaw, mut pitch, mut fori) = (0f64, 0f64, (0f32, 0f32));
                 if let (true, Some(f)) = (warping, s.fit) {
                     // where the mouse will be when this frame reaches the screen (composed: the refresh after vb)
                     let ahead = predict * ((vb + per) - t) as f64 / 1e7;
@@ -391,10 +444,15 @@ fn pass(want: &str, o: Opts) -> Result<()> {
                     let r = m2.at(s.arrive - f.lag);
                     // k is the picture's movement at the centre per count: the turn is k·counts/f radians, the other way
                     yaw = -f.kx * (cx - r.0) / fl; pitch = -f.ky * (cy - r.1) / fl;
+                    fori = ((-f.kx * r.0 / fl) as f32, (-f.ky * r.1 / fl) as f32);
                 }
+                // the left-over motion runs for the time since this real frame arrived, at most a real frame and a half
+                let tau = if s.fps > 1.0 { (((vb + per) - s.arrive) as f64 / 1e7).clamp(0.0, 1.5 / s.fps) as f32 } else { 0.0 };
+                let tb = warping && s.focal.is_some() && s.fit.is_some_and(|f| f.r >= calib::R_MIN);
                 let bb: ID3D11Texture2D = sc.GetBuffer(0)?;
                 let mut rtv = None; d2.CreateRenderTargetView(&bb, None, Some(&mut rtv))?;
-                warp.draw(&c2, &rtv.unwrap(), &src, &mask, size, warp::View { yaw: yaw as f32, pitch: pitch as f32, f: fl as f32, hud: use_hud, flat }, fitting);
+                let view = warp::View { yaw: yaw as f32, pitch: pitch as f32, f: fl as f32, hud: use_hud, flat, tau, flow: tb && s.flow, pano: tb && s.pano, fori, stamp: s.stamp };
+                warp.draw(&c2, &rtv.unwrap(), s.fr.as_ref().unwrap(), size, view, fitting);
                 n += 1;
                 // OMEGA_TURBO_DUMP=<file.bmp>: the 480th frame the Turbo draws, saved as it is (for looking at it in tests,
                 // since the layer stays out of screen captures)
@@ -416,6 +474,23 @@ fn pass(want: &str, o: Opts) -> Result<()> {
                         c2.CopySubresourceRegion(&check, 0, 0, 0, 0, &bb, 0, Some(&b));
                         pending = true;
                     }
+                    if objects {
+                        if row_at > 0 {
+                            // the orange object's left and right edges on that row (not touching the picture's sides)
+                            let w = row.as_ref().map_or(0, |r| r.1);
+                            let r = with_map(&c2, &row.as_ref().unwrap().0, |px, _| {
+                                let xs: Vec<usize> = (0..w as usize).filter(|&x| { let p = &px[x * 4..]; p[2] > 220 && p[1] > 100 && p[1] < 185 && p[0] < 70 }).collect();
+                                (xs.len() >= 4).then(|| (xs[0], xs[xs.len() - 1]))
+                            });
+                            if let Some(e) = r { if let Some((l, rr)) = e { if l > 0 && rr + 1 < w as usize { s.obj.push((row_at, l as f32, rr as f32 + 1.0)); } } row_at = 0; }
+                        } else if n % 4 == 2 {
+                            if row.as_ref().map_or(true, |r| r.1 != sc_size.0) { row = Some((staging(&d2, sc_size.0, 1)?, sc_size.0)); }
+                            let y = (sc_size.1 / 2 + 40) as u32;
+                            let b = D3D11_BOX { left: 0, top: y, right: sc_size.0 as u32, bottom: y + 1, front: 0, back: 1 };
+                            c2.CopySubresourceRegion(&row.as_ref().unwrap().0, 0, 0, 0, 0, &bb, 0, Some(&b));
+                            row_at = vb + per;   // composed: on screen the refresh after the one it's presented for
+                        }
+                    }
                 }
                 let frame = s.frame;
                 s.out = (out, size);
@@ -435,6 +510,7 @@ fn pass(want: &str, o: Opts) -> Result<()> {
         let every = if o.auto { 100_000_000 } else { 10_000_000 };   // the dock's log: a line every 10 s
         let mut msg = MSG::default();
         let (mut last_print, mut last_check, mut last_save) = (now100(), now100(), now100());
+        let (started, mut last_change) = (now100(), 0i64);
         let remember = |s: &Shared| if let Some(f) = s.live.filter(|f| f.r >= calib::R_MIN) { game::remember(&key, &game::Learnt::from(&f, s.focal, s.size.0)); };
         while now100() < end && IsWindow(target).as_bool() {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() { let _ = TranslateMessage(&msg); DispatchMessageW(&msg); }
@@ -452,6 +528,16 @@ fn pass(want: &str, o: Opts) -> Result<()> {
                 s.shown.retain(|x| x.done > old);
             }
             if now - last_save >= 300_000_000 { last_save = now; remember(&shared.lock().unwrap()); }
+            // the state's changes, at most a line a second (the dock's log says why it hid, when)
+            if now - last_change >= 10_000_000 {
+                let mut s = shared.lock().unwrap();
+                if let Some(&(_, st)) = s.changes.last() {
+                    let n = s.changes.len();
+                    println!("[{:>6.1} s] {st}{}", (now - started) as f64 / 1e7, if n > 1 { format!(" ({n} trocas no último segundo)") } else { String::new() });
+                    s.changes.clear();
+                    last_change = now;
+                }
+            }
             if now - last_print >= every {
                 last_print = now;
                 let s = shared.lock().unwrap();
@@ -468,6 +554,8 @@ fn pass(want: &str, o: Opts) -> Result<()> {
         let s = shared.lock().unwrap();
         remember(&s);
         report(&s, o.sim);
+        record(&s, &key, o.sim);
+        if o.sim && o.objects { report_object(&s, o.walk); }
     }
     Ok(())
 }
@@ -488,14 +576,12 @@ fn on_frame(sh: &Mutex<Shared>, cap: &mut Cap, dev: &ID3D11Device, ctx: &ID3D11D
         let mut d = D3D11_TEXTURE2D_DESC::default(); tex.GetDesc(&mut d);
         let bx = D3D11_BOX { left: off.x.max(0) as u32, top: off.y.max(0) as u32, front: 0, right: ((off.x + w) as u32).min(d.Width), bottom: ((off.y + h) as u32).min(d.Height), back: 1 };
         let slot_i = cap.i; cap.i ^= 1;
-        if cap.slots[slot_i].as_ref().map_or(true, |s| s.size != (w, h)) {
-            cap.slots[slot_i] = Some(Slot { id: 0, arrive: 0, size: (w, h), stamp: staging(dev, STAMP_BITS * STAMP_PX, 2 * STAMP_PX)?, bh: staging(dev, w, BAND)?, bv: staging(dev, BAND, h)? });
-        }
-        // the newest real frame, for the presenter
-        {
+        // the newest real frame, for the presenter; its small copy and its place in the panorama
+        let (ssize, grid, _pano) = {
             let mut s = sh.lock().unwrap();
             if s.size != (w, h) || s.fr.is_none() {
                 s.fr = Some(warp::Frames::new(dev, ctx, w, h)?); s.size = (w, h);
+                cap.prev = None; cap.lock.clear(); cap.resid.clear(); cap.focals.clear();
                 // what was learnt last time, in this window's pixels, until the live fit is good (checked live below)
                 if let (None, Some(l)) = (s.live.filter(|f| f.r >= calib::R_MIN), s.saved) {
                     let (f, focal) = l.fit(w);
@@ -503,10 +589,15 @@ fn on_frame(sh: &Mutex<Shared>, cap: &mut Cap, dev: &ID3D11Device, ctx: &ID3D11D
                     if s.focal.is_none() { s.focal = focal; }
                 }
             }
+            let s = &mut *s;   // field by field from here (the frames and the counters are borrowed together)
             let fr = s.fr.as_ref().unwrap();
+            let ssize = fr.ssize;
+            if cap.slots[slot_i].as_ref().map_or(true, |s| s.size != (w, h)) {
+                cap.slots[slot_i] = Some(Slot { id: 0, arrive: 0, size: (w, h), stamp: staging(dev, STAMP_BITS * STAMP_PX, 2 * STAMP_PX)?, small: staging_fmt(dev, ssize.0 as i32, ssize.1 as i32, DXGI_FORMAT_R8G8B8A8_UNORM)? });
+            }
             let cur = fr.cur.clone();
             ctx.CopySubresourceRegion(&cur, 0, 0, 0, 0, tex, 0, Some(&bx));
-            ctx.GenerateMips(&fr.cur_srv);
+            fr.shrink(ctx, (w, h));
             // HUD mask: a vote whenever the camera turned at least 6 px between the previous real frame and this one
             if let Some(f) = s.fit.filter(|f| f.r >= calib::R_MIN) {
                 let (a, b) = (mouse.at(s.arrive - f.lag), mouse.at(arrive - f.lag));
@@ -515,6 +606,13 @@ fn on_frame(sh: &Mutex<Shared>, cap: &mut Cap, dev: &ID3D11Device, ctx: &ID3D11D
                     cap.learn.as_ref().unwrap().vote(ctx, fr, (w, h), 0.05);
                 }
             }
+            // the panorama: this frame, where the camera pointed when the game drew it
+            let pano = if let (true, Some(f), Some(focal)) = (s.pano, s.fit.filter(|f| f.r >= calib::R_MIN), s.focal) {
+                let m = mouse.at(arrive - f.lag);
+                s.stamp = s.stamp % 255 + 1;
+                fr.to_pano(ctx, (w, h), focal as f32, ((-f.kx * m.0 / focal) as f32, (-f.ky * m.1 / focal) as f32), s.stamp);
+                true
+            } else { false };
             ctx.CopySubresourceRegion(&fr.prev, 0, 0, 0, 0, &cur, 0, None);
             // the game's frame rate, smoothed over ~10 frames
             if s.arrive > 0 && arrive > s.arrive { let f = 1e7 / (arrive - s.arrive) as f64; s.fps = if s.fps == 0.0 { f } else { s.fps * 0.9 + f * 0.1 }; }
@@ -523,63 +621,99 @@ fn on_frame(sh: &Mutex<Shared>, cap: &mut Cap, dev: &ID3D11Device, ctx: &ID3D11D
             slot.id = s.frame; slot.arrive = arrive;
             let b = |l: i32, t: i32, r: i32, btm: i32| D3D11_BOX { left: l as u32, top: t as u32, right: r as u32, bottom: btm as u32, front: 0, back: 1 };
             ctx.CopySubresourceRegion(&slot.stamp, 0, 0, 0, 0, &cur, 0, Some(&b(0, 0, STAMP_BITS * STAMP_PX, 2 * STAMP_PX)));
-            // the bands sit off the centre: the crosshair stays still while the world turns and would drag the
-            // measurement towards zero (a turn moves every row by the same amount, so the band's height doesn't matter)
-            let (by, bx2) = (h * 35 / 100, w * 35 / 100);
-            ctx.CopySubresourceRegion(&slot.bh, 0, 0, 0, 0, &cur, 0, Some(&b(0, by - BAND / 2, w, by + BAND / 2)));
-            ctx.CopySubresourceRegion(&slot.bv, 0, 0, 0, 0, &cur, 0, Some(&b(bx2 - BAND / 2, 0, bx2 + BAND / 2, h)));
-        }
-        // the previous frame's read-back (copied a frame ago, so normally ready): stamps and how far the picture moved
+            ctx.CopyResource(&slot.small, &fr.small);
+            (ssize, fr.grid, pano)
+        };
+        // the previous frame's read-back (copied a frame ago, so normally ready): stamps and its small picture
         let Some(prev) = cap.slots[slot_i ^ 1].as_ref().filter(|p| p.id > 0) else { return Ok(()) };
-        let (pw, ph) = prev.size;
         let st = with_map(ctx, &prev.stamp, |px, pitch| stamps(px, pitch)).flatten();
-        let Some(ph_prof) = with_map(ctx, &prev.bh, |px, pitch| profile(px, pitch, pw as usize, BAND as usize, true)) else { return Ok(()) };
-        let Some(pv_prof) = with_map(ctx, &prev.bv, |px, pitch| profile(px, pitch, BAND as usize, ph as usize, false)) else { return Ok(()) };
+        let Some(lum) = with_map(ctx, &prev.small, |px, pitch| motion::Lum::from_bgra(px, pitch, ssize.0 as usize, ssize.1 as usize)) else { return Ok(()) };
         let mut real = Real { id: prev.id, arrive: prev.arrive, ..Default::default() };
         if let Some((p, sm)) = st { real.present = p; real.sample = sm; }
-        if let Some((last_id, lh, lv)) = &cap.prof {
-            if *last_id + 1 == prev.id {
-                // three pieces of the horizontal band (a fifth of it each, around -1/3, 0 and +1/3 of the width), each
-                // searched in the whole new band: the centre's movement for the mouse fit, the sides' for the field of view
-                let n = ph_prof.len();
-                let seg = |i: usize| { let c = n * (1 + 2 * i) / 6; calib::template_shift(lh, &ph_prof, c - n / 10, n / 5, n / 3).filter(|s| s.1 > 0.6).map(|s| s.0 * 2.0) };
-                let sy = calib::profile_shift(lv, &pv_prof, pv_prof.len() / 3).filter(|s| s.1 > 0.6).map(|s| s.0 * 2.0);
-                if let Some(dx) = seg(1) {
-                    real.dx = dx; real.dy = sy.unwrap_or(0.0); real.moved = true;
-                    real.dxl = seg(0).unwrap_or(f32::NAN); real.dxr = seg(2).unwrap_or(f32::NAN);
+        let (fit, focal, flow_on) = { let s = sh.lock().unwrap(); (s.fit, s.focal, s.flow) };
+        if let Some((last_id, last_arrive, last)) = &cap.prev {
+            if *last_id + 1 == prev.id && last.w == lum.w && last.h == lum.h {
+                // where the mouse says the picture went: the search starts there (big flicks at a low frame rate)
+                let prior = fit.filter(|f| f.r >= calib::R_MIN).map(|f| {
+                    let (a, b) = (mouse.at(last_arrive - f.lag), mouse.at(prev.arrive - f.lag));
+                    ((f.kx * (b.0 - a.0)) as f32, (f.ky * (b.1 - a.1)) as f32)
+                });
+                let fl = focal.unwrap_or(w as f64 / 2.0) as f32;   // until learnt: a 90° view
+                let e = motion::estimate(last, &lum, w as f32, prior, fl);
+                if e.good() {
+                    real.dx = e.a; real.dy = e.b; real.moved = true;
+                    real.agree = e.inliers as f32 / e.valid.max(1) as f32;
+                }
+                // the field of view: the median of what the last big turns showed (each turn is noisy on its own)
+                if let (true, Some(f)) = (e.good(), e.focal) {
+                    cap.focals.push(f);
+                    if cap.focals.len() > 61 { cap.focals.remove(0); }
+                    if cap.focals.len() >= 9 {
+                        let mut v = cap.focals.clone(); v.sort_by(|a, b| a.total_cmp(b));
+                        sh.lock().unwrap().focal = Some(v[v.len() / 2] as f64);
+                    }
+                }
+                // per block: locked on screen (interface, a menu panel), and what moved on its own after the turn
+                let scale = w as f32 / ssize.0 as f32;
+                let lock = e.locked(scale);
+                let dt = ((prev.arrive - last_arrive) as f32 / 1e7).max(1e-3);
+                let resid: Vec<(f32, f32)> = e.blocks.iter().zip(&lock).map(|(b, l)| if b.valid && !b.inlier && *l < 0.5 && b.ru.is_finite() && b.ru.hypot(b.rv) > 1.2 * scale { (b.ru, b.rv) } else { (0.0, 0.0) }).collect();
+                let n = (grid.0 * grid.1) as usize;
+                if lock.len() == n {
+                    // a block stays locked a moment after it last looked locked (no flicker while a panel is open)
+                    if cap.lock.len() != n { cap.lock = vec![0.0; n]; }
+                    for (c, l) in cap.lock.iter_mut().zip(&lock) { *c = if *l > 0.5 { 1.0 } else { *c * 0.7 }; }
+                    // values per block carried to where the block's content went, `steps` of its movement on (the blocks sit
+                    // where the content was two real frames before the newest; the flow is drawn on the newest)
+                    let (gxu, gyu) = (grid.0 as usize, grid.1 as usize);
+                    let splat = |vals: &[(f32, f32)], steps: f32| -> Vec<(f32, f32)> {
+                        let mut g = vec![(0.0f32, 0.0f32); n];
+                        for (k, b) in e.blocks.iter().enumerate() {
+                            let v = vals[k];
+                            if v == (0.0, 0.0) { continue; }
+                            let i = ((k % gxu) as f32 + steps * b.u / (8.0 * scale)).round() as isize;
+                            let j = ((k / gxu) as f32 + steps * b.v / (8.0 * scale)).round() as isize;
+                            if i >= 0 && j >= 0 && (i as usize) < gxu && (j as usize) < gyu { let c = &mut g[j as usize * gxu + i as usize]; if v.0.hypot(v.1) > c.0.hypot(c.1) { *c = v; } }
+                        }
+                        g
+                    };
+                    // left-over motion only where it held between two measurements (same way, similar size): a moving
+                    // object or the parallax of walking, not a one-off mismatch. The last one was carried one step on,
+                    // so it sits on these blocks.
+                    let vel: Vec<(f32, f32)> = resid.iter().enumerate().map(|(k, r)| {
+                        let p = cap.resid.get(k).copied().unwrap_or((0.0, 0.0));
+                        let same = r.0 * p.0 + r.1 * p.1 > 0.0 && (r.0.hypot(r.1) / p.0.hypot(p.1).max(1e-3)).clamp(0.0, 9.0) - 1.0 < 1.0;
+                        if flow_on && same { (((r.0 + p.0) / 2.0 / dt).clamp(-4000.0, 4000.0), ((r.1 + p.1) / 2.0 / dt).clamp(-4000.0, 4000.0)) } else { (0.0, 0.0) }
+                    }).collect();
+                    cap.resid = splat(&resid, 1.0);
+                    let vel = splat(&vel, 2.0);
+                    let s = sh.lock().unwrap();
+                    if let Some(fr) = s.fr.as_ref() { if fr.grid == grid { fr.grids(ctx, &cap.lock, &vel); } }
                 }
             }
         }
-        cap.prof = Some((prev.id, ph_prof, pv_prof));
+        cap.prev = Some((prev.id, prev.arrive, lum));
         let mut s = sh.lock().unwrap();
         s.reals.push(real);
         // right now, does the picture follow the mouse as the fit says? (every 5 frames, over the last 1.5 s)
         if s.reals.len() % 5 == 0 {
             if let Some(f) = s.fit {
                 let since = arrive - 15_000_000;
-                let recent: Vec<calib::Pair> = s.reals.windows(2).rev().take_while(|w| w[0].arrive > since)
-                    .filter(|w| w[1].moved && w[0].id + 1 == w[1].id).map(|w| calib::Pair { a0: w[0].arrive, a1: w[1].arrive, dx: w[1].dx, dy: w[1].dy }).collect();
+                let recent = pairs(&s.reals, since, usize::MAX);
                 drop(s);
                 let c = calib::check(&recent, |t| mouse.at(t), &f);
                 s = sh.lock().unwrap();
                 if let Some(c) = c { s.ok_now = c >= calib::CHECK_MIN; }
             }
         }
-        // refit every 15 real frames from the last 150 consecutive pairs
         // refit every 30 real frames, from the moving pairs of the last 20 s (up to 600)
         if s.reals.len() % 30 == 0 {
             let since = arrive - 200_000_000;
-            let pairs: Vec<calib::Pair> = s.reals.windows(2).rev().take_while(|w| w[0].arrive > since).filter(|w| w[1].moved).take(600)
-                .filter(|w| w[1].moved && w[0].id + 1 == w[1].id).map(|w| calib::Pair { a0: w[0].arrive, a1: w[1].arrive, dx: w[1].dx, dy: w[1].dy }).collect();
-            // small moves only: in a big one the side pieces can leave the band, and a wrong match would bias the estimate
-            let segs: Vec<(f32, f32, f32)> = s.reals.iter().rev().take(600)
-                .filter(|r| r.moved && r.dxl.is_finite() && r.dxr.is_finite() && r.dx.abs() < w as f32 / 25.0).map(|r| (r.dxl, r.dx, r.dxr)).collect();
+            let pairs = pairs(&s.reals, since, 600);
             drop(s);
             let f = calib::fit(&pairs, |t| mouse.at(t));
-            let fl = calib::focal(&segs, w as f32 / 3.0);
             let mut s = sh.lock().unwrap();
             s.live = f;
-            if fl.is_some() { s.focal = fl; }
             // the live fit once it is good; until then the remembered one (if any), else the live one as it stands
             s.fit = match (f.filter(|f| f.r >= calib::R_MIN), s.saved) {
                 (Some(l), _) => Some(l),
@@ -589,6 +723,76 @@ fn on_frame(sh: &Mutex<Shared>, cap: &mut Cap, dev: &ID3D11Device, ctx: &ID3D11D
         }
     }
     Ok(())
+}
+
+/// Pairs of real frames for the mouse fit: runs of consecutive measured frames joined until they span 25 ms, newest
+/// first, so the jitter of when each frame reached the Turbo (a few ms) stays small next to the time between the two ends
+/// (at 144 frames/s a single step is 7 ms, and the jitter shrank the learnt scale by a sixth)
+fn pairs(reals: &[Real], since: i64, max: usize) -> Vec<calib::Pair> {
+    let (mut out, mut cur): (Vec<calib::Pair>, Option<calib::Pair>) = (vec![], None);
+    for w in reals.windows(2).rev().take_while(|w| w[0].arrive > since) {
+        if !(w[1].moved && w[0].id + 1 == w[1].id) { cur = None; continue; }
+        let p = cur.get_or_insert(calib::Pair { a0: w[1].arrive, a1: w[1].arrive, dx: 0.0, dy: 0.0 });
+        p.a0 = w[0].arrive; p.dx += w[1].dx; p.dy += w[1].dy;
+        if p.a1 - p.a0 >= 250_000 { out.push(*p); cur = None; if out.len() >= max { break; } }
+    }
+    out
+}
+
+const STATES: [&str; 7] = ["", "Turbo ATIVO", "escondido: aprendendo o mouse", "escondido: o jogo já está rápido", "escondido: outra janela na frente",
+    "escondido: cursor do mouse sobre o jogo", "escondido: a imagem não está seguindo o mouse (menu, mapa)"];
+
+/// The moving object (test target with --objects): how far its edges are from where they truly are at the moment they're
+/// on screen, as the Turbo shows them and as the game alone would (its newest frame, composed)
+fn report_object(s: &Shared, walk: bool) {
+    let w = s.size.0 as f64;
+    let f = w / 2.0 / (input::SIM_FOV / 2.0).tan();
+    let edges = |t: i64| input::sim_project(t, input::sim_obj_x(t), input::OBJ_Z, w, f, walk).map(|(x, z)| (x - f * 0.13 / z, x + f * 0.13 / z));
+    let native: Vec<(i64, i64)> = s.reals.iter().filter(|r| r.present > 0).filter_map(|r| { let (v, p) = vblank_after(r.present)?; Some((v + p, r.sample)) }).collect();
+    let (mut turbo, mut game) = (vec![], vec![]);
+    for &(t, l, r) in &s.obj {
+        let Some((tl, tr)) = edges(t) else { continue };
+        // an edge can hide behind a pillar: the nearer of the two
+        turbo.push(((l as f64 - tl).abs()).min((r as f64 - tr).abs()));
+        if let Some(&(_, sample)) = native.iter().rev().find(|n| n.0 <= t) {
+            if let Some((gl, gr)) = edges(sample) { game.push(((gl - tl).abs()).min((gr - tr).abs())); }
+        }
+    }
+    if turbo.is_empty() { println!("objeto em movimento: não visto na tela"); return; }
+    println!("\nobjeto que se move sozinho: distância da posição verdadeira no instante em que aparece, em {} verificações:", turbo.len());
+    println!("  jogo sozinho (composto)               mediana {:>6.1} px · p95 {:>6.1} px", median(&game), pct(&game, 0.95));
+    println!("  com o Omega Turbo                     mediana {:>6.1} px · p95 {:>6.1} px", median(&turbo), pct(&turbo, 0.95));
+}
+
+/// The session on disk (~/.omega/turbo/sessions, the last 20 kept): a summary, and each real frame (what the measurement
+/// saw), so a session in a real game can be looked at afterwards
+fn record(s: &Shared, key: &str, sim: bool) {
+    let dir = game::omega().join(r"turbo\sessions");
+    if std::fs::create_dir_all(&dir).is_err() { return; }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let f_true = s.size.0 as f64 / 2.0 / (input::SIM_FOV / 2.0).tan();
+    let mut csv = String::from("id,arrive_ms,present_ms,dx,dy,moved,agree,true_dx\n");
+    let mut last: Option<&Real> = None;
+    for r in &s.reals {
+        // in the test target: the true movement of the centre between this frame and the one before (from the stamps)
+        let truth = match last { Some(p) if sim && p.id + 1 == r.id && p.sample > 0 && r.sample > 0 => format!("{:.2}", -f_true * input::SIM_RAD * (input::sim_x(r.sample) - input::sim_x(p.sample))), _ => String::new() };
+        csv += &format!("{},{:.2},{:.2},{:.2},{:.2},{},{:.2},{}\n", r.id, r.arrive as f64 / 1e4, r.present as f64 / 1e4, r.dx, r.dy, r.moved as u8, r.agree, truth);
+        last = Some(r);
+    }
+    let t = s.time;
+    let summary = serde_json::json!({
+        "game": key, "size": [s.size.0, s.size.1], "fps": s.fps, "focal": s.focal,
+        "fit": s.fit.map(|f| serde_json::json!({ "lag_ms": f.lag as f64 / 1e4, "kx": f.kx, "ky": f.ky, "r": f.r })),
+        "seconds": t[0], "active": t[1], "learning": t[2], "fast": t[3], "window": t[4], "cursor": t[5], "not_following": t[6],
+        "reals": s.reals.len(), "shown": s.shown.len(),
+        "moved": s.reals.iter().filter(|r| r.moved).count(),
+    });
+    let _ = std::fs::write(dir.join(format!("{stamp}-reals.csv")), csv);
+    let _ = std::fs::write(dir.join(format!("{stamp}.json")), serde_json::to_string_pretty(&summary).unwrap_or_default());
+    // the last 20 sessions
+    let mut all: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    all.sort();
+    for old in all.iter().rev().skip(20) { let _ = std::fs::remove_file(old); let _ = std::fs::remove_file(old.with_file_name(format!("{}-reals.csv", old.file_stem().unwrap_or_default().to_string_lossy()))); }
 }
 
 fn report(s: &Shared, sim: bool) {
@@ -618,7 +822,8 @@ fn report(s: &Shared, sim: bool) {
     let t = s.time;
     if t[0] > 0.0 {
         let pc = |x: f64| x * 100.0 / t[0];
-        println!("Turbo ativo em {:.0}% do tempo · escondido: aprendendo o mouse {:.0}% · jogo já rápido {:.0}% · menu, cursor ou outra janela {:.0}%", pc(t[1]), pc(t[2]), pc(t[3]), pc(t[4]));
+        println!("Turbo ativo em {:.0}% do tempo · escondido: aprendendo o mouse {:.0}% · jogo já rápido {:.0}% · outra janela {:.0}% · cursor {:.0}% · imagem não segue o mouse {:.0}%",
+            pc(t[1]), pc(t[2]), pc(t[3]), pc(t[4]), pc(t[5]), pc(t[6]));
     }
     if s.hud_check.0 > 0 { println!("mira no lugar durante as viradas: {} de {} verificações", s.hud_check.1, s.hud_check.0); }
     match s.fit {
@@ -661,4 +866,19 @@ fn report(s: &Shared, sim: bool) {
     println!("erro de posição perto das bordas (80% do centro), com o mesmo giro:");
     println!("  deslocamento plano (M1)               mediana {:>6.1} px · p95 {:>6.1} px", median(&e_flat), pct(&e_flat, 0.95));
     println!("  rotação de câmera (M2)                mediana {:>6.1} px · p95 {:>6.1} px", median(&e_rot), pct(&e_rot, 0.95));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn joins_short_steps_into_25_ms_pairs() {
+        // 144 frames/s: 7 ms steps of 10 px each, one frame not measured in the middle
+        let reals: Vec<Real> = (0..20).map(|i| Real { id: i, arrive: i as i64 * 70_000, dx: 10.0, moved: i != 10, ..Default::default() }).collect();
+        let p = pairs(&reals, -1, usize::MAX);
+        assert!(p.iter().all(|p| p.a1 - p.a0 >= 250_000 && p.dx == 10.0 * ((p.a1 - p.a0) / 70_000) as f32), "{:?}", p);
+        // newest first, nothing across the unmeasured frame (9 → 10)
+        assert_eq!((p[0].a1, p.len()), (19 * 70_000, 4));
+        assert!(p.iter().all(|p| !(p.a0 < 10 * 70_000 && p.a1 >= 10 * 70_000)));
+    }
 }

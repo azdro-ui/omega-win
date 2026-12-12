@@ -8,5 +8,5 @@ Push-Location $PSScriptRoot
 try { cmd /c 'cargo build --release --quiet 2>&1'; if ($LASTEXITCODE) { throw 'build failed' } } finally { Pop-Location }
 $bin = Join-Path $PSScriptRoot 'bin'; New-Item -ItemType Directory -Force $bin | Out-Null
 Copy-Item "$env:CARGO_TARGET_DIR\release\omega-ram.exe" $bin -Force
-Copy-Item (Join-Path $PSScriptRoot '..\dashboard.html'), (Join-Path $PSScriptRoot '..\settings.html') $bin -Force
+Copy-Item (Join-Path $PSScriptRoot '..\dashboard.html') $bin -Force
 & (Join-Path $bin 'omega-ram.exe') --selftest | Out-Host

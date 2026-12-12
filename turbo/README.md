@@ -132,9 +132,16 @@ A camada fica fora das capturas de tela, então só dá para ver ao vivo.
 ## Uso
 ```
 omega-turbo --list                         janelas visíveis, para escolher o alvo
-omega-turbo --testgame [--sim] [--fps 40] [--fullscreen] [--secs 15]
-omega-turbo --pass <parte do título> [--sim] [--no-warp] [--predict 0..1] [--margin ms] [--secs 20]
+omega-turbo --testgame [--sim] [--fps 40] [--fullscreen] [--secs 15] [--walk] [--objects] [--load 0..]
+omega-turbo --pass <parte do título> [--sim] [--walk] [--objects] [--no-warp] [--no-flow] [--no-pano] [--no-priority]
+            [--predict 0..1] [--margin ms] [--secs 20]
 ```
+- `--walk`, `--objects` (alvo de teste): a câmera anda para frente e para trás entre pilares, e um objeto laranja se move
+  sozinho. Passados também ao `--pass`, o relatório mede o objeto contra a posição verdadeira.
+- `--load N`: o alvo de teste prende a GPU (N/100 iterações por pixel, em 100 desenhos por quadro).
+- `--no-flow`, `--no-pano`, `--no-priority`: desligam o fluxo residual, o panorama e a prioridade de GPU (para comparar).
+- Cada sessão fica gravada em `~/.omega/turbo/sessions/` (as 20 últimas): um resumo `.json` e um `-reals.csv` com cada
+  quadro real (movimento medido, concordância e, no alvo de teste, o movimento verdadeiro).
 
 ## Correções depois do primeiro teste no Valorant (08/12/2026)
 No Valorant (125–225 q/s numa tela de 240 Hz), o Turbo nunca aprendeu o mouse: a confiança chegou no máximo a 0,89. A camada
@@ -175,3 +182,60 @@ ficou o tempo todo por cima só repetindo os quadros, o que somava uma atualiza�
     Turbo só funciona com o jogo em janela.
   - Restam pequenos rastros onde a imagem girada passa pela interface (uma cópia fraca da barra de vida, 2 px da mira).
   - O início pelo dock não foi exercitado de ponta a ponta. Testado: o modo `--hwnd --auto`, que é o que o dock chama.
+
+## Turbo 2 (11/12/2026)
+Implementa a proposta da [REVISAO.md](REVISAO.md). O que mudou:
+
+- **Prioridade de GPU.** `SetGPUThreadPriority(7)` e a classe de agendamento "tempo real" do processo (sem administrador),
+  mais o desenhista na prioridade máxima de thread. Antes, com o jogo prendendo a GPU, o `Present` do Turbo esperava a fila
+  do jogo: mediana de 22 ms e p95 de 54 ms. Agora: 1,2 ms e 1,4 ms.
+- **Medição por imagem inteira** (`motion.rs`), no lugar das duas faixas de 32 px:
+  - uma cópia pequena de cada quadro real (160 px de largura), feita na GPU;
+  - uma grade de blocos procurados do grosso ao fino em 3 níveis, perto do palpite do mouse aprendido e perto do zero;
+  - um ajuste robusto (RANSAC + Gauss-Newton) da rotação exata da câmera (guinada, arfagem, rolagem).
+
+  Custa 1,3 ms de CPU por quadro real. Cada eixo de cada bloco só conta se foi medido de verdade: uma listra vertical não
+  diz nada sobre o movimento vertical.
+- **Campo de visão pelo mesmo ajuste:** a distância focal que melhor explica todos os blocos nas viradas maiores (mediana
+  das últimas 61). Antes: 86,6° a 88,4° para 90° verdadeiros. Agora: 89,7° a 90,0°.
+- **Pares de 25 ms no ajuste do mouse:** a 144 q/s, o tremor na chegada dos quadros achatava a sensibilidade aprendida em
+  16%. Agora fica a 1,6%.
+- **Interface por bloco:** blocos que ficam parados enquanto o mundo gira (um painel aberto sobre parte da tela) entram na
+  hora na máscara de interface, sem esperar o aprendizado lento.
+- **Panorama do que já foi visto:** 2048×512 em guinada e arfagem absolutas. O que a virada revela além da borda vem do que
+  foi visto ali nos últimos 12 quadros reais, sem interface nem bordas da janela. Sem isso, entra a cópia borrada.
+- **Fluxo residual:** o que se move sozinho depois de descontar o giro (objetos, a paralaxe de andar) e se manteve em duas
+  medições continua andando até a tela, levado para onde o conteúdo está no quadro mais novo.
+- **Gravador de sessão**, a métrica do objeto em movimento, e a bateria de estresse comparando com a versão anterior.
+
+### Medido (mesma máquina, tela de 240 Hz, alvo de teste 960×540, mouse simulado, cada rodada aprendendo do zero)
+Duas casas: mediana · p95. "Antes" é a versão publicada, rodada no mesmo roteiro.
+
+| Cenário | Medida | Antes | Turbo 2 |
+|---|---|---|---|
+| 30 q/s girando | erro perto das bordas | 17,2 · 37,6 px | 17,2 · 36,8 px |
+| | mira no lugar nas viradas | 94% | 96% |
+| | sensibilidade aprendida (erro) | +1,1% | +0,1% |
+| GPU presa pelo jogo | chamada `Present` | 22,3 · 54,5 ms | 1,2 · 1,4 ms |
+| | quadros mostrados | 37/s | 240/s |
+| | mira no lugar nas viradas | 50 de 52 | 331 de 344 |
+| | erro perto das bordas | 19,2 · 63,1 px | 15,3 · 52,7 px |
+| Andando, com objeto | erro perto das bordas | 18,0 · 49,3 px | 16,7 · 36,1 px |
+| | objeto em movimento: jogo sozinho → com o Turbo | — | 33,7 · 162,8 → 15,6 · 62,4 px |
+| 60 q/s girando | câmera atrás do mouse | 5,1 · 7,4 ms | 5,3 · 7,6 ms |
+| 144 q/s girando | sensibilidade aprendida (erro) | −15,9% | −1,6% |
+| | câmera atrás do mouse | 6,2 · 8,6 ms | 5,5 · 7,3 ms |
+| | erro perto das bordas | 19,6 · 44,4 px | 16,3 · 37,1 px |
+| | quadros mostrados | 203/s | 227/s |
+| | tempo ativo | 83% | 90% |
+| Todos | campo de visão (verdadeiro 90°) | 86,6° a 88,4° | 89,7° a 90,0° |
+
+### Limites
+- **Só testado no alvo de teste.** O estimador novo ainda não rodou num jogo de verdade.
+- **Fluxo e panorama:** o efeito no objeto é real, mas a medida é ruidosa: o próprio jogo sozinho varia de 19 a 60 px de
+  mediana entre rodadas. Sem fluxo e sem panorama, na mesma bateria: 18,4 · 49,6 px.
+- **Panorama:** só conferido visualmente no alvo de teste.
+- **Rastros da interface:** continuam onde a máscara ainda não aprendeu a interface toda (uma cópia fraca da barra de vida
+  nos primeiros segundos).
+- **Sensibilidade com a GPU presa:** ficou 1,8% alta.
+- **Não feitos:** a profundidade aprendida (andar com paralaxe completa), HDR e VRR (passos 8 e 9 da revisão).

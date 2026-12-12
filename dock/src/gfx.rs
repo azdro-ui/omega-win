@@ -169,6 +169,25 @@ impl Gfx {
         })
     }
 
+    /// `text` wrapped to `w` px (paragraphs: the Ajustes' explanations): the brush and its height in px.
+    pub fn wrapped(&self, c: &Compositor, w: f32, s: f32, text: &str, size: f32, bold: bool, color: Rgba) -> Result<(CompositionSurfaceBrush, f32)> {
+        let t: Vec<u16> = text.encode_utf16().collect();
+        let f = self.format(size * s, bold, DWRITE_TEXT_ALIGNMENT_LEADING)?;
+        let layout = unsafe {
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            self.dw.CreateTextLayout(&t, &f, w.max(1.0), 4096.0)?
+        };
+        let mut m = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut m)? };
+        let h = (m.height + 2.0 * s).ceil();
+        let b = self.draw(c, w.ceil() as u32, h as u32, |ctx, at| unsafe {
+            let br = ctx.CreateSolidColorBrush(&color.d2d(), None)?;
+            ctx.DrawTextLayout(D2D_POINT_2F { x: at.0, y: at.1 + 1.0 * s }, &layout, &br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            Ok(())
+        })?;
+        Ok((b, h))
+    }
+
     /// A battery chip: a 30 px ring filled to `level` in `color`, the device icon inside; no number (the user, 2026-12-07:
     /// "só o círculo, mais grosso"; the level stays in the hover label). 30 x 30 DIPs.
     pub fn chip_brush(&self, c: &Compositor, s: f32, level: Option<u8>, color: Rgba, icon: &str) -> Result<CompositionSurfaceBrush> {
