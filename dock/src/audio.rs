@@ -22,6 +22,8 @@ pub struct Audio {
     client: IMMNotificationClient,
     callback: IAudioEndpointVolumeCallback,
     volume: Option<IAudioEndpointVolume>,
+    /// the output's level meter (the beat the Claude mascot dances to, clawd.rs)
+    meter: Option<IAudioMeterInformation>,
     pub default_id: String,
 }
 
@@ -32,7 +34,7 @@ impl Audio {
             let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             let client: IMMNotificationClient = Client(wake).into();
             devices.RegisterEndpointNotificationCallback(&client)?;
-            let mut a = Audio { devices, client, callback: VolumeChanged(wake).into(), volume: None, default_id: String::new() };
+            let mut a = Audio { devices, client, callback: VolumeChanged(wake).into(), volume: None, meter: None, default_id: String::new() };
             a.bind();
             Ok(a)
         }
@@ -45,12 +47,16 @@ impl Audio {
             self.default_id.clear();
             let Ok(dev) = self.devices.GetDefaultAudioEndpoint(eRender, eMultimedia) else { return };
             if let Ok(id) = dev.GetId() { self.default_id = id.to_string().unwrap_or_default(); CoTaskMemFree(Some(id.0 as _)); }
+            self.meter = dev.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None).ok();
             if let Ok(v) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
                 let _ = v.RegisterControlChangeNotify(&self.callback);
                 self.volume = Some(v);
             }
         }
     }
+
+    /// the loudest sample of what is playing right now, 0..1 (before the volume knob)
+    pub fn peak(&self) -> f32 { self.meter.as_ref().and_then(|m| unsafe { m.GetPeakValue().ok() }).unwrap_or(0.0) }
 
     /// (volume 0..100, muted) of the default output.
     pub fn state(&self) -> Option<(u8, bool)> {

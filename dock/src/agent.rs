@@ -73,6 +73,12 @@ pub enum Msg {
     Settings,
     /// apps' badges (badges.rs): lowercase AUMID -> count, "" = a dot
     Badges(std::collections::HashMap<String, String>),
+    /// notifications still in the Action Center, per app (badges.rs)
+    Toasts(crate::badges::Toasts),
+    /// the Win key pressed alone: the dock's Start panel opens (agent_win.rs on_key)
+    StartKey,
+    /// browser downloads in progress (pendencias.rs)
+    Downloads(Vec<crate::pendencias::Dl>),
 }
 
 static OUT: OnceLock<(Mutex<Sender<Msg>>, fn())> = OnceLock::new();
@@ -114,6 +120,7 @@ impl Agent {
         crate::claude::watch();
         watch_settings();
         crate::badges::watch();
+        crate::pendencias::watch();
         let (ctx, crx) = channel::<String>();
         // commands run here, never on the UI thread: some wait on the shell (jump lists, shortcuts, launching)
         spawn("agent-cmd", move || {
@@ -227,6 +234,10 @@ pub fn run(cmd: &str) {
             else if let Some(a) = arg(cmd, "preview", 600) { w::preview_cmd(a) }
             else if let Some(a) = arg(cmd, "appicon", 2000) { w::app_icon(a) }
             else if let Some(a) = arg(cmd, "openapp", 2000) { w::shell_open(&format!("shell:AppsFolder\\{a}"), None, None) }
+            // the Start panel (2026-12-17): a file's icon (recent files), any file, URI or search to open, an app as admin
+            else if let Some(a) = arg(cmd, "fileicon", 2000) { w::file_icon(a) }
+            else if let Some(a) = arg(cmd, "shellopen", 4000) { w::shell_open(a, None, None) }
+            else if let Some(a) = arg(cmd, "runapp", 2000) { w::shell_open(&format!("shell:AppsFolder\\{a}"), None, Some("runas")) }
             else if let Some(a) = arg(cmd, "power", 20) { w::power(a) }
             else if let Some(a) = arg(cmd, "brightness", 20) { s::brightness_cmd(a) }
             else if let Some(a) = arg(cmd, "audioout", 200) { s::set_audio_output(a); }

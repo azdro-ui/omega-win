@@ -22,7 +22,7 @@ pub const SCHEMA: &[(&str, T)] = &[
     ("/dock/badges", T::Bool(true)),
     // dock: behaviour
     ("/dock/magnify", T::Int(26, 0, 60)), ("/dock/autohide", T::Bool(true)), ("/dock/hot_zone", T::Int(560, 100, 1600)),
-    ("/dock/previews", T::Bool(true)), ("/dock/preview_ms", T::Int(550, 150, 2000)), ("/dock/win_numbers", T::Bool(true)),
+    ("/dock/previews", T::Bool(true)), ("/dock/preview_ms", T::Int(550, 150, 2000)), ("/dock/win_numbers", T::Bool(true)), ("/dock/win_start", T::Bool(true)), ("/dock/pendencias", T::Bool(true)),
     ("/dock/omega_pill", T::Bool(true)),
     // batteries
     ("/dock/battery_slots", T::Int(3, 1, 6)), ("/dock/low_battery", T::Int(20, 5, 50)), ("/dock/aliases", T::Aliases),

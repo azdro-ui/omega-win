@@ -204,7 +204,6 @@
       <a href="#console"><i>◆</i>Modo Console</a>
       <a href="#gpu"><i>▶</i>Placa de vídeo</a>
       <a href="#visual"><i>◐</i>Visual do Windows</a>
-      <a href="#rusty"><i>▤</i>Rusty Files</a>
       <span class="grp">No dia a dia</span>
       <a href="#painel"><i>⚙</i>Painel de personalização</a>
       <a href="#atualizacoes"><i>↻</i>Atualizações</a>
@@ -249,7 +248,6 @@
         <a class="tile" href="#dock"><b><i>▭</i>Dock</b><small>Uma pílula no lugar da barra de tarefas: apps, música, rede, som, baterias e o Claude trabalhando. Arraste qualquer item para mudar de lugar.</small></a>
         <a class="tile" href="#memoria"><b><i>▦</i>Motor de memória</b><small>Comprime a memória dos apps parados e libera RAM para o que você está usando. Guarda e confere os Ajustes do dock.</small></a>
         <a class="tile" href="#claude"><b><i>✻</i>Claude no dock</b><small>O mascote do Claude Code encena no dock o que o Claude está fazendo agora.</small><span class="tag gray">precisa do Claude Code</span></a>
-        <a class="tile" href="#rusty"><b><i>▤</i>Rusty Files</b><small>Um explorador de arquivos rápido, feito em Rust, baixado do GitHub oficial do projeto.</small></a>
         <a class="tile" href="#gpu"><b><i>▶</i>Camada da placa de vídeo</b><small>Acompanha a GPU NVIDIA nos jogos e aplica ajustes com backup e reversão.</small><span class="tag">pede permissão do Windows</span></a>
         <a class="tile" href="#console"><b><i>◆</i>Modo Console</b><small>Pausa serviços e apps de fundo enquanto você joga. Tudo volta ao sair do jogo.</small><span class="tag">pede permissão do Windows</span></a>
         <a class="tile" href="#visual"><b><i>◐</i>Visual do Windows</b><small>Modo escuro no azul do Omega; Explorer, Iniciar e Notificações redesenhados; cantos, animações e menus.</small><span class="tag">pede permissão do Windows</span></a>
@@ -268,10 +266,10 @@
       <p class="lead">O mínimo é o Windows 11. O resto depende dos componentes que você escolher.</p>
       <div class="card">
         <div class="row"><b>Windows 11, 64 bits</b><div>Obrigatório. O instalador e o painel abrem numa janela de app do Microsoft Edge, que já vem com o Windows.</div></div>
-        <div class="row"><b>Internet na instalação</b><div>Só para o que é baixado das fontes oficiais: Windhawk e Nilesoft Shell (pelo <code>winget</code>, que também já vem no Windows 11) quando você escolhe o Visual do Windows, e o Rusty Files (pelo GitHub). Depois disso, a internet só é usada para <a href="#atualizacoes">procurar atualizações</a>.</div></div>
+        <div class="row"><b>Internet na instalação</b><div>Só para o que é baixado das fontes oficiais: Windhawk e Nilesoft Shell (pelo <code>winget</code>, que também já vem no Windows 11) quando você escolhe o Visual do Windows. Depois disso, a internet só é usada para <a href="#atualizacoes">procurar atualizações</a>.</div></div>
         <div class="row"><b>Placa NVIDIA</b><div>Opcional. Só a <a href="#gpu">camada da placa de vídeo</a> precisa dela. Sem NVIDIA, o instalador mostra essa opção desativada, com o aviso “Nenhuma placa NVIDIA encontrada”.</div></div>
         <div class="row"><b>Claude Code</b><div>Opcional. Só o <a href="#claude">Claude no dock</a> precisa dele. Sem a pasta <code>~/.claude</code>, a opção aparece desativada.</div></div>
-        <div class="row"><b>Permissão de administrador</b><div>Só para Visual do Windows, Modo Console e camada da placa de vídeo. Eles rodam juntos depois de <b>um único</b> pedido do Controle de Conta de Usuário (UAC). Dock, motor de memória, Claude no dock e Rusty Files não precisam de administrador.</div></div>
+        <div class="row"><b>Permissão de administrador</b><div>Só para Visual do Windows, Modo Console e camada da placa de vídeo. Eles rodam juntos depois de <b>um único</b> pedido do Controle de Conta de Usuário (UAC). Dock, motor de memória e Claude no dock não precisam de administrador.</div></div>
       </div>
     </section>
 
@@ -282,11 +280,18 @@
       <ol class="steps">
         <li><b>Baixe o instalador</b><p>Pegue o <a href="https://github.com/azdro-ui/omega-win/releases/latest/download/omega-setup.exe"><code>omega-setup.exe</code></a> da página de <a href="https://github.com/azdro-ui/omega-win/releases/latest">versões (Releases)</a> do GitHub. O link sempre aponta para a versão mais recente.</p></li>
         <li><b>Abra e conheça o Omeguinha</b><p>O instalador abre numa janela com a identidade do Omega. O Omeguinha cai no palco, se apresenta e reage a cada coisa que você faz. Clique nele para cutucá-lo.</p></li>
-        <li><b>Escolha os componentes</b><p>Todos os que funcionam no seu PC já vêm marcados. Desmarque o que não quiser. Os que precisam de administrador mostram a etiqueta “pede permissão do Windows”.</p></li>
+        <li><b>Omega completo ou só o deck</b><p>Na primeira tela você escolhe entre <b>O Omega completo</b> e <b><a href="#sodeck">Só o deck</a></b>, que troca só a barra de tarefas pelo dock.</p></li>
+        <li><b>Do seu jeito</b><p>Uma prévia ao vivo do dock acompanha cada mudança: passe o mouse nela para sentir a lupa, veja os itens surgirem e sumirem, as prévias das janelas abrirem depois do tempo escolhido, os contadores vermelhos de não lidas, os pontos das pendências e o dock saindo da frente de uma janela maximizada. Você ajusta a <b>Lupa</b> (0–60%), o que fica <b>No dock</b> (Música, Claude, Baterias, Brilho, Pen drives, Captura, Área de trabalho), as <b>Prévias das janelas</b> (Não, Rápidas ou Com calma), <b>Sai da frente</b> (esconder sobre janelas maximizadas), a <b>Tecla Windows</b> (abre o menu do Omega no deck), <b>Pendências</b>, <b>Mensagens não lidas</b> e <b>Bateria baixa</b>. No Omega completo, há também <b>O Omega</b>: Windows leve nos jogos, Omega Turbo (experimental, começa desligado) e Modo Omega.</p></li>
+        <li><b>Escolha os componentes</b><p>Só no Omega completo. Todos os que funcionam no seu PC já vêm marcados. Desmarque o que não quiser. Os que precisam de administrador mostram a etiqueta “pede permissão do Windows”.</p></li>
         <li><b>Autorize uma vez</b><p>Se você escolheu algum componente de administrador, o Windows pergunta uma única vez. O Omeguinha ergue um escudo enquanto espera a sua resposta.</p></li>
-        <li><b>Pronto</b><p>O Omeguinha comemora e o botão “Abrir a personalização” leva direto ao <a href="#painel">painel</a>. Se algo não der certo, ele mostra o que aconteceu e oferece “Tentar de novo” só para o que falhou.</p></li>
+        <li><b>Instale</b><p>Uma barra contínua mostra a porcentagem, e cada etapa ganha uma linha com o próprio progresso e o estado: agora, pronto ou não deu. A etapa atual fica sempre à vista.</p></li>
+        <li><b>Pronto</b><p>O Omeguinha comemora, o que foi instalado aparece em cartões e o botão “Abrir a personalização” leva direto ao <a href="#painel">painel</a>. Se algo não der certo, ele mostra o que aconteceu e oferece “Tentar de novo” só para o que falhou.</p></li>
       </ol>
-      <p>Durante a instalação, cada etapa tem uma cena: ele monta o dock, pisa num pente de RAM para comprimi-lo, chama o mascote do Claude, pega a pasta do Rusty Files, põe um headset para a placa de vídeo, congela uma janela para o Modo Console e pinta uma janela com o azul do Omega.</p>
+      <p>Durante a instalação, cada etapa tem uma cena: ele monta o dock, pisa num pente de RAM para comprimi-lo, chama o mascote do Claude, põe um headset para a placa de vídeo, congela uma janela para o Modo Console e pinta uma janela com o azul do Omega.</p>
+
+      <h3 id="sodeck">Só o deck</h3>
+      <p>Só o dock entra no lugar da barra de tarefas, mais o <a href="#claude">Claude no dock</a> se o Claude Code estiver no PC. Não vêm o motor de memória, o Modo Console, a camada da placa de vídeo nem o Visual do Windows, e o Omega Turbo, o modo desempenho nos jogos e a pílula do Modo Omega ficam desligados. Os <a href="#painel">Ajustes</a> do dock mostram só Dock e Baterias, e o dock guarda as escolhas direto em <code>~/.omega/settings.json</code>. Para ter o resto, rode o instalador de novo e escolha o Omega completo.</p>
+      <div class="note"><b>Sem atualização automática</b><p>Quem procura e instala as versões novas é o motor de memória. Numa instalação “Só o deck” ele não existe, então o Omega não se atualiza sozinho: rodar um <code>omega-setup.exe</code> mais novo atualiza.</p></div>
 
       <h3>Os componentes</h3>
       <div class="card tablewrap">
@@ -296,7 +301,6 @@
             <tr><td><a href="#dock">Dock</a></td><td>O <code>omega-dock.exe</code>, que inicia com o Windows (tarefa “Omega-Win Dock”).</td><td>não</td></tr>
             <tr><td><a href="#memoria">Motor de memória</a></td><td>O <code>omega-ram.exe</code>, que inicia com o Windows (tarefa “Omega-Win RAM”), com o painel ao vivo e o serviço que guarda os Ajustes do dock.</td><td>não</td></tr>
             <tr><td><a href="#claude">Claude no dock</a></td><td>Hooks do Omega no <code>~/.claude/settings.json</code>, mesclados com os seus. Antes, uma cópia do arquivo vai para <code>settings.json.omega-bak</code>.</td><td>não</td></tr>
-            <tr><td><a href="#rusty">Rusty Files</a></td><td>O Rusty Files, baixado do release mais recente do projeto e instalado em silêncio, só para o seu usuário.</td><td>não</td></tr>
             <tr><td><a href="#gpu">Camada da placa de vídeo</a></td><td>O <code>omega-gpu.exe</code> (tarefa “Omega-Win GPU”) e o PresentMon, que mede os quadros nos jogos.</td><td>sim</td></tr>
             <tr><td><a href="#console">Modo Console</a></td><td>As tarefas “Omega-Win Console ON/OFF”, que pausam e religam serviços, e o atalho “Sair do Modo Console”.</td><td>sim</td></tr>
             <tr><td><a href="#visual">Visual do Windows</a></td><td>Windhawk e Nilesoft Shell (pelo <code>winget</code>), os mods do Windhawk compilados na hora, o tema do menu de contexto e o modo escuro com o destaque azul.</td><td>sim</td></tr>
@@ -305,10 +309,9 @@
       </div>
 
       <h3>O que vem de fora, e de onde</h3>
-      <p>O instalador carrega dentro dele o dock, o motor de memória com os painéis, a camada da placa de vídeo, o Modo Console e os arquivos do visual. Só três ferramentas de terceiros são baixadas, sempre das fontes oficiais e com as licenças delas:</p>
+      <p>O instalador carrega dentro dele o dock, o motor de memória com os painéis, a camada da placa de vídeo, o Modo Console e os arquivos do visual. Só duas ferramentas de terceiros são baixadas, sempre das fontes oficiais e com as licenças delas:</p>
       <ul>
         <li><b>Windhawk</b> e <b>Nilesoft Shell</b>, pelo <code>winget</code>, só se você escolher o Visual do Windows.</li>
-        <li><b>Rusty Files</b>, do release mais recente em <a href="https://github.com/gelenmedya/rustyfiles">github.com/gelenmedya/rustyfiles</a>.</li>
       </ul>
 
       <h3>Onde as coisas ficam</h3>
@@ -561,18 +564,11 @@ omega-gpu.exe --rule gamebar-presence off</code></pre>
       <div class="note"><b>Sobre o dwm.exe</b><p>Os dois mods de janela (cantos e contorno) precisam que o Windhawk injete código no <code>dwm.exe</code>, o compositor do Windows. O instalador liga essa inclusão no Windhawk e o desinstalador a desliga.</p></div>
     </section>
 
-    <!-- ===================================================== RUSTY -->
-    <section id="rusty">
-      <h2>Rusty Files</h2>
-      <p class="lead">Um explorador de arquivos rápido, feito em Rust, de um projeto independente.</p>
-      <p>O instalador baixa o release mais recente de <a href="https://github.com/gelenmedya/rustyfiles">github.com/gelenmedya/rustyfiles</a> e o instala em silêncio, só para o seu usuário, sem pedir administrador. Se ele já estiver instalado, nada é baixado. O Rusty Files tem as próprias atualizações e a própria licença, e só é removido na desinstalação se você marcar “Remover também as ferramentas”.</p>
-    </section>
-
     <!-- ===================================================== PAINEL -->
     <section id="painel">
       <h2>Ajustes</h2>
       <p class="lead">Tudo o que o Omega faz, ajustável num lugar só, dentro do próprio dock. As mudanças salvam sozinhas e valem na hora, sem reiniciar.</p>
-      <p><b>Para abrir</b>: clique no logo do Windows no dock e depois na engrenagem, ou botão direito no logo → <b>Personalizar o Omega…</b>. O painel do Iniciar vira os Ajustes, no estilo dos Ajustes do iPhone: uma lista de telas com ícones coloridos; cada uma entra pela direita, e Esc, o botão ‹ ou o botão Voltar do mouse voltam. Os valores são guardados e conferidos pelo motor de memória, então ele precisa estar instalado. Um perfil de um clique (Jogo muito, Um pouco de tudo, Não jogo) fica no topo, e os ajustes técnicos aparecem em “Mostrar opções avançadas”.</p>
+      <p><b>Para abrir</b>: clique no logo do Windows no dock e depois na engrenagem, ou botão direito no logo → <b>Personalizar o Omega…</b>. O painel do Iniciar vira os Ajustes, no estilo dos Ajustes do iPhone: uma lista de telas com ícones coloridos; cada uma entra pela direita, e Esc, o botão ‹ ou o botão Voltar do mouse voltam. Os valores são guardados e conferidos pelo motor de memória. Numa instalação <a href="#sodeck">Só o deck</a>, sem ele, o dock grava direto em <code>~/.omega/settings.json</code> e os Ajustes mostram só Dock e Baterias, com uma nota de como ter o resto. Um perfil de um clique (Jogo muito, Um pouco de tudo, Não jogo) fica no topo, e os ajustes técnicos aparecem em “Mostrar opções avançadas”.</p>
       <p><b>Avisos que não têm volta</b> (esvaziar a Lixeira, reiniciar, desligar, sair da conta, restaurar os padrões, desinstalar) não abrem caixa do Windows: o dock mostra uma cápsula e pede para <b>segurar</b> o botão. Na Lixeira, o líquido do cesto escoa enquanto você segura; soltou antes, ele volta e nada acontece. Esc, Cancelar ou um clique fora desistem.</p>
       <div class="card">
         <div class="row"><b>Dock</b><div>Liga e desliga cada item da pílula (Lixeira, música, ícones ocultos, rede, som, brilho, unidades, Captura, relógio, baterias, Claude, área de trabalho). Ampliação dos ícones, esconder sobre janelas maximizadas, largura da borda que revela, prévias das janelas e o tempo até elas, contadores de notificação e <kbd>Win</kbd> + <kbd>1</kbd>…<kbd>9</kbd>. A pílula do Modo Omega, com um botão para tocá-la.</div></div>
@@ -598,6 +594,7 @@ omega-gpu.exe --rule gamebar-presence off</code></pre>
         <li><b>Confirma</b><p>Uma notificação avisa a versão nova.</p></li>
       </ol>
       <p>Para desligar, ou para procurar agora: painel → <b>Sobre e restaurar</b> → chave <b>Atualizar automaticamente</b> e botão <b>Verificar agora</b>.</p>
+      <p>Numa instalação <a href="#sodeck">Só o deck</a> não há motor de memória, então nada disso acontece: para atualizar, rode um <code>omega-setup.exe</code> mais novo.</p>
       <div class="note"><b>De onde vêm as versões</b><p>Cada envio para o ramo <code>main</code> do repositório gera uma versão automaticamente, pelo GitHub Actions, numerada <code>1.0.&lt;número do build&gt;</code>. Envios que só mudam a documentação (<code>docs/</code> ou arquivos <code>.md</code>) não publicam versão.</p></div>
     </section>
 
@@ -612,7 +609,7 @@ omega-gpu.exe --rule gamebar-presence off</code></pre>
       </ul>
       <h3>As duas opções</h3>
       <div class="card">
-        <div class="row"><b>Remover também as ferramentas</b><div>Desinstala o Windhawk, o Nilesoft Shell e o Rusty Files, que vieram com o Omega. Desmarcado, eles ficam.</div></div>
+        <div class="row"><b>Remover também as ferramentas</b><div>Desinstala o Windhawk e o Nilesoft Shell, que vieram com o Omega (e o Rusty Files, se uma versão antiga do Omega o instalou). Desmarcado, eles ficam.</div></div>
         <div class="row"><b>Apagar minhas preferências</b><div>Apaga <code>~/.omega</code>: configurações, ordem do dock e os históricos da memória e dos jogos. Desmarcado, eles ficam guardados caso você volte.</div></div>
       </div>
       <h3>O que é desfeito</h3>
@@ -628,7 +625,7 @@ omega-gpu.exe --rule gamebar-presence off</code></pre>
       <h2>Privacidade e segurança</h2>
       <p class="lead">O Omega trabalha no seu computador e para você.</p>
       <ul>
-        <li><b>Tudo é local.</b> Nada do que o Omega mede ou aprende sai do seu PC. As únicas conexões são as da instalação (Windhawk, Nilesoft Shell e Rusty Files, das fontes oficiais) e a consulta às versões publicadas no GitHub, para as atualizações.</li>
+        <li><b>Tudo é local.</b> Nada do que o Omega mede ou aprende sai do seu PC. As únicas conexões são as da instalação (Windhawk e Nilesoft Shell, das fontes oficiais) e a consulta às versões publicadas no GitHub, para as atualizações.</li>
         <li><b>Painéis só no seu PC.</b> Os painéis respondem apenas em <code>127.0.0.1</code>. Qualquer mudança exige um token gerado a cada vez que o motor inicia, entregue só dentro da página, e o servidor confere o tipo, o limite e o formato de cada valor antes de gravar. Nenhum site aberto no navegador consegue mexer nas suas configurações.</li>
         <li><b>Cada otimização tem a sua chave</b> e um caminho de volta. As políticas de memória nunca fecham apps e nunca tocam em sistema, anti-cheat ou antivírus.</li>
         <li><b>Backups antes de mudar.</b> O visual exporta os valores originais do registro, a camada da placa de vídeo faz backup do banco de perfis do driver, e os hooks do Claude guardam uma cópia do seu <code>settings.json</code>.</li>
@@ -700,7 +697,6 @@ omega-gpu.exe --rule gamebar-presence off</code></pre>
         <div class="row"><b><a href="https://windhawk.net">Windhawk</a></b><div>Da Ramen Software. Baixado pelo <code>winget</code>, com a licença dele.</div></div>
         <div class="row"><b><a href="https://github.com/ramensoftware/windhawk-mods">Mods do Windhawk</a></b><div>De m417z, crazyboyybs, Lockframe e incconutwo, com a licença indicada no código-fonte de cada um. O layout da barra parte do tema DockLike, do <a href="https://github.com/ramensoftware/windows-11-taskbar-styling-guide">guia de estilos da barra</a>, e o do Explorer parte do tema Float do File Explorer Styler.</div></div>
         <div class="row"><b><a href="https://nilesoft.org">Nilesoft Shell</a></b><div>Os menus de contexto. Baixado pelo <code>winget</code>, com a licença dele.</div></div>
-        <div class="row"><b><a href="https://github.com/gelenmedya/rustyfiles">Rusty Files</a></b><div>De gelenmedya. Baixado do release oficial, com a licença dele.</div></div>
         <div class="row"><b><a href="https://github.com/GameTechDev/PresentMon">PresentMon</a></b><div>Da Intel, licença MIT. Mede os quadros nos jogos.</div></div>
         <div class="row"><b><a href="https://github.com/glzr-io/zebar">systray-util do Zebar</a></b><div>Da glzr-io, licença MIT. Adaptado para os ícones da bandeja no dock.</div></div>
         <div class="row"><b><a href="https://github.com/rajchauhan28/redragon-mouse-linux">redragon-mouse-linux</a></b><div>Licença MIT. O protocolo de bateria dos receptores 2.4G.</div></div>

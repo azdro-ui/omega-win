@@ -5,7 +5,8 @@
 //! payload is written to %USERPROFILE%\.omega\app in the repository's layout (it stays there: the backups the system
 //! layer takes and the uninstaller live there too) and each script runs from it. The admin parts (Visual do Windows,
 //! GPU layer, Modo Console) run together in one elevated copy of this program: a single UAC prompt. What isn't in the
-//! payload is downloaded from its official source: Windhawk and Nilesoft Shell (winget), Rusty Files (its GitHub release).
+//! payload is downloaded from its official source: Windhawk and Nilesoft Shell (winget). Two ways to install (2026-12-17):
+//! the whole Omega, or only the deck (the dock, and Claude in it if wanted: no memory engine, Console, GPU, visual or Turbo).
 //! The installed copy registers itself in Windows' installed apps, where it uninstalls with --uninstall.
 //!   omega-setup.exe              install
 //!   omega-setup.exe --uninstall  uninstall
@@ -64,7 +65,6 @@ const PAYLOAD: &[(&str, &[u8])] = &[
 const PAGE: &str = include_str!("../setup.html");
 /// the release's version (GitHub Actions sets OMEGA_VERSION = 1.0.<build>); a local build says its Cargo version
 const VERSION: &str = match option_env!("OMEGA_VERSION") { Some(v) => v, None => env!("CARGO_PKG_VERSION") };
-const RUSTY_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe";
 const UNINSTALL_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Omega-Win";
 
 /// (id, name, what it does, needs admin), in the order they're shown and installed (the admin ones run together)
@@ -72,7 +72,6 @@ const COMPONENTS: &[(&str, &str, &str, bool)] = &[
     ("dock", "Dock", "A pílula que substitui a barra de tarefas: apps, música, rede, som, baterias e o Claude trabalhando. Arraste qualquer item para mudar de lugar.", false),
     ("ram", "Motor de memória", "Comprime a memória dos apps parados e libera RAM para o que você está usando. Guarda e confere os Ajustes do dock.", false),
     ("claude", "Claude no dock", "Mostra no dock o que o Claude Code está fazendo (hooks em ~/.claude/settings.json).", false),
-    ("rustyfiles", "Rusty Files", "Explorador de arquivos bem mais rápido, feito em Rust. O Omega e o Windows funcionam melhor com ele, mas é você quem escolhe. Baixado do GitHub oficial do projeto.", false),
     ("gpu", "Camada da placa de vídeo", "Acompanha a GPU NVIDIA nos jogos e aplica ajustes com backup e reversão.", true),
     ("console", "Modo Console", "Pausa serviços e apps de fundo enquanto você joga; tudo volta ao sair do jogo.", true),
     ("visual", "Visual do Windows", "Modo escuro no azul do Omega, Explorer, Iniciar e Notificações redesenhados, cantos, animações e menus. Instala o Windhawk e o Nilesoft Shell.", true),
@@ -82,6 +81,7 @@ const ADMIN: [&str; 3] = ["visual", "gpu", "console"];
 fn home() -> PathBuf { PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()) }
 /// where the installed copy, the payload and the system layer's backups live
 fn appdir() -> PathBuf { home().join(r".omega\app") }
+/// Rusty Files: no longer installed (2026-12-17), but an older Omega may have put it there: the uninstaller still removes it
 fn rusty_dir() -> PathBuf { PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join("rustyfiles") }
 fn available(id: &str) -> Result<(), &'static str> {
     match id {
@@ -305,13 +305,22 @@ fn admin_main(a: &[String]) -> i32 {
 
 // ---------------------------------------------------------------- installing
 fn start(body: &str) -> String {
-    let chosen: Vec<String> = serde_json::from_str::<Value>(body).ok().and_then(|v| v.get("components").and_then(Value::as_array).cloned()).unwrap_or_default()
-        .iter().filter_map(Value::as_str).map(String::from).collect();
+    let req = serde_json::from_str::<Value>(body).unwrap_or(json!({}));
+    let deck = req.get("mode").and_then(Value::as_str) == Some("deck");
+    let chosen: Vec<String> = req.get("components").and_then(Value::as_array).cloned().unwrap_or_default()
+        .iter().filter_map(Value::as_str).map(String::from)
+        // only the deck: the dock, and Claude in it if chosen; nothing else, whatever the page sent
+        .filter(|c| !deck || c == "dock" || c == "claude").collect();
     let steps = std::iter::once(("prep", "Preparando"))
         .chain(COMPONENTS.iter().filter(|c| chosen.iter().any(|x| x == c.0) && available(c.0).is_ok()).map(|c| (c.0, c.1)))
         .collect();
     if !begin(steps) { return "{\"ok\":false}".into(); }
-    *PREFS.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::from_str::<Value>(body).ok().and_then(|v| v.get("prefs").cloned());
+    let mut prefs = req.get("prefs").cloned().unwrap_or(json!({}));
+    if deck && prefs.is_object() {
+        // the deck alone: none of the Omega's game side switches on by itself
+        for k in ["/turbo/enabled", "/games/perf_mode", "/dock/omega_pill"] { prefs[k] = json!(false); }
+    }
+    *PREFS.lock().unwrap_or_else(|e| e.into_inner()) = Some(prefs);
     std::thread::spawn(install);
     "{\"ok\":true}".into()
 }
@@ -333,14 +342,13 @@ fn install() {
         let _ = std::fs::create_dir_all(home().join(".omega"));
         if let Err(e) = std::fs::write(&f, serde_json::to_string_pretty(&merge_prefs(cur, &p)).unwrap_or_default()) { log(&format!("preferências: {e}")); }
     }
-    for id in ids.iter().filter(|i| ["dock", "ram", "claude", "rustyfiles"].contains(&i.as_str())) {
+    for id in ids.iter().filter(|i| ["dock", "ram", "claude"].contains(&i.as_str())) {
         set(id, "running");
         let r = if demo { pause(1400); Ok(()) } else {
             match id.as_str() {
                 "dock" => ps(&dir.join(r"dock\install-dock.ps1"), &[]),
                 "ram" => ps(&dir.join(r"ram\install-ram-engine.ps1"), &[]),
-                "claude" => claude_hooks(),
-                _ => rusty_files(),
+                _ => claude_hooks(),
             }
         };
         if let Err(e) = &r { log(&format!("{id}: {e}")); }
@@ -368,7 +376,8 @@ const QUIZ_KEYS: &[(&str, f64, f64)] = &[
     ("/dock/autohide", 0.0, 0.0), ("/dock/magnify", 0.0, 60.0), ("/dock/previews", 0.0, 0.0), ("/dock/preview_ms", 150.0, 2000.0),
     ("/dock/omega_pill", 0.0, 0.0), ("/dock/show_media", 0.0, 0.0), ("/dock/show_brightness", 0.0, 0.0), ("/dock/show_drives", 0.0, 0.0),
     ("/dock/show_capture", 0.0, 0.0), ("/dock/show_desktop", 0.0, 0.0), ("/dock/show_batteries", 0.0, 0.0), ("/notify/low_battery", 0.0, 0.0),
-    ("/games/perf_mode", 0.0, 0.0),
+    ("/games/perf_mode", 0.0, 0.0), ("/dock/show_claude", 0.0, 0.0), ("/dock/show_media", 0.0, 0.0), ("/dock/badges", 0.0, 0.0),
+    ("/dock/pendencias", 0.0, 0.0), ("/dock/win_start", 0.0, 0.0), ("/turbo/enabled", 0.0, 0.0), ("/games/perf_animations", 0.0, 0.0),
 ];
 fn merge_prefs(mut cur: Value, prefs: &Value) -> Value {
     if !cur.is_object() { cur = json!({}); }
@@ -476,10 +485,6 @@ fn backup_taskbar(dir: &Path) {
 }
 /// tools the Omega installed itself (not ones the PC already had): only these go when uninstalling with the tools
 fn tools_file() -> PathBuf { appdir().join(r"backup\tools-installed.txt") }
-fn note_tool(id: &str) {
-    let _ = std::fs::create_dir_all(appdir().join("backup"));
-    let _ = std::fs::OpenOptions::new().create(true).append(true).open(tools_file()).and_then(|mut f| f.write_all(format!("{id}\r\n").as_bytes()));
-}
 /// was this tool installed by the Omega? With no record (an install older than the record), yes: the old behaviour
 fn omega_tool(id: &str) -> bool { std::fs::read_to_string(tools_file()).map_or(true, |t| t.lines().any(|l| l.trim() == id)) }
 
@@ -493,20 +498,6 @@ fn write_payload(dir: &Path) -> Result<(), String> {
 fn same_file(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) { (Ok(x), Ok(y)) => x == y, _ => false }
 }
-/// Rusty Files from its official GitHub release (a per-user Velopack install: no admin)
-fn rusty_files() -> Result<(), String> {
-    if rusty_dir().join(r"current\rustyfiles.exe").exists() { log("Rusty Files: já instalado"); return Ok(()); }
-    let setup = std::env::temp_dir().join("rustyfiles-win-Setup.exe");
-    let a: Vec<&OsStr> = vec!["-L".as_ref(), "--fail".as_ref(), "--silent".as_ref(), "--show-error".as_ref(), "-o".as_ref(), setup.as_os_str(), RUSTY_URL.as_ref()];
-    run("curl.exe", &a).map_err(|e| format!("download do Rusty Files: {e}"))?;
-    let r = run(&setup, &["--silent".as_ref()]);
-    let _ = std::fs::remove_file(&setup);
-    r?;
-    if !rusty_dir().join(r"current\rustyfiles.exe").exists() { return Err("o instalador do Rusty Files terminou, mas o app não apareceu".into()); }
-    note_tool("rustyfiles");
-    Ok(())
-}
-
 // ---------------------------------------------------------------- uninstalling
 fn start_uninstall(body: &str) -> String {
     let v: Value = serde_json::from_str(body).unwrap_or_default();

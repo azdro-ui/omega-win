@@ -21,6 +21,7 @@ mod pixel;
 mod settings;
 mod audio;
 mod badges;
+mod pendencias;
 mod dock;
 mod drop;
 mod edge;
@@ -84,6 +85,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_MOUSELEAVE_ => d.mouse_leave(),
         WM_LBUTTONDOWN => d.button_down(lo(lp), hi(lp)),
         WM_LBUTTONUP => d.click(lo(lp), hi(lp)),
+        WM_CAPTURECHANGED => { if lp.0 != hwnd.0 as isize { d.capture_lost(); } }
         WM_RBUTTONUP => d.right_click(lo(lp), hi(lp)),
         WM_MBUTTONUP => d.middle_click(lo(lp), hi(lp)),
         WM_MOUSEWHEEL => {

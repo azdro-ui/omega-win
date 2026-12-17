@@ -876,8 +876,61 @@ fn omega_token(fresh: bool) -> String {
 pub fn prefs_get() {
     std::thread::spawn(|| {
         let get = |p: &str| omega_api("GET", p, "", "").filter(|(st, _)| *st == 200).map(|(_, b)| b).unwrap_or_default();
-        say(Msg::Prefs { prefs: get("/api/prefs"), state: get("/api/state"), update: get("/api/update") });
+        let prefs = get("/api/prefs");
+        // no memory engine (installed as "só o deck"): the dock's own settings, straight from settings.json
+        let prefs = if prefs.is_empty() && !engine_installed() { dock_only_prefs() } else { prefs };
+        say(Msg::Prefs { prefs, state: get("/api/state"), update: get("/api/update") });
     });
+}
+
+/// the dock's own settings and their defaults (the memory engine's prefs.rs SCHEMA for these keys): what the Ajustes show
+/// and save when the dock was installed alone
+fn dock_keys() -> Vec<(&'static str, serde_json::Value)> {
+    use serde_json::json;
+    let on = ["/dock/show_trash", "/dock/show_media", "/dock/show_tray", "/dock/show_net", "/dock/show_volume", "/dock/show_brightness", "/dock/show_drives",
+        "/dock/show_capture", "/dock/show_clock", "/dock/show_batteries", "/dock/show_claude", "/dock/show_desktop", "/dock/badges", "/dock/autohide",
+        "/dock/previews", "/dock/win_numbers", "/dock/win_start", "/dock/pendencias", "/notify/low_battery"];
+    let mut v: Vec<(&'static str, serde_json::Value)> = on.iter().map(|k| (*k, json!(true))).collect();
+    v.extend([("/dock/magnify", json!(26)), ("/dock/hot_zone", json!(560)), ("/dock/preview_ms", json!(550)), ("/dock/battery_slots", json!(3)),
+        ("/dock/low_battery", json!(20)), ("/dock/omega_pill", json!(false)), ("/dock/aliases", json!({}))]);
+    v
+}
+/// the memory engine was installed: the installer's record says so (an install from the repository, with no record, has it)
+pub fn engine_installed() -> bool {
+    let rec = std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(r".omega\app\installed.json");
+    std::fs::read_to_string(rec).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .map_or(true, |v| v["components"].as_array().is_some_and(|a| a.iter().any(|c| c == "ram")))
+}
+fn dock_only_prefs() -> String {
+    use serde_json::json;
+    let saved = (*crate::settings::get()).clone();
+    let mut values = serde_json::Map::new();
+    let mut limits = serde_json::Map::new();
+    for (k, d) in dock_keys() {
+        values.insert(k.to_string(), saved.pointer(k).cloned().unwrap_or(d.clone()));
+        if let Some(n) = d.as_i64() { let (lo, hi) = match k { "/dock/magnify" => (0, 60), "/dock/hot_zone" => (100, 1600), "/dock/preview_ms" => (150, 2000), "/dock/battery_slots" => (1, 6), _ => (5, 50) }; limits.insert(k.into(), json!([lo, hi, n])); }
+    }
+    json!({ "values": values, "limits": limits, "policies": {}, "gpu": {}, "habits": [], "dock": {}, "dockonly": true }).to_string()
+}
+/// the same values written to settings.json (only the dock's keys; everything else there stays)
+fn dock_only_save(body: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else { return false };
+    let Some(vals) = v.get("values") else { return false };
+    let mut cur = (*crate::settings::get()).clone();
+    if !cur.is_object() { cur = serde_json::json!({}); }
+    for (k, d) in dock_keys() {
+        let Some(x) = vals.get(k) else { continue };
+        let same_type = (d.is_boolean() && x.is_boolean()) || (d.is_i64() && x.is_i64()) || (d.is_object() && x.is_object());
+        if !same_type { continue; }
+        let Some((sec, key)) = k[1..].split_once('/') else { continue };
+        if !cur[sec].is_object() { cur[sec] = serde_json::json!({}); }
+        cur[sec][key] = x.clone();
+    }
+    let path = crate::settings::path();
+    let tmp = path.with_extension("json.tmp");
+    let ok = std::fs::write(&tmp, serde_json::to_string_pretty(&cur).unwrap_or_default()).is_ok() && std::fs::rename(&tmp, &path).is_ok();
+    crate::settings::reload();
+    ok
 }
 /// "prefspost <what> <path>\n<body>": a write, with the token (fetched again once if omega-ram restarted since)
 pub fn prefs_post(arg: &str) {
@@ -889,6 +942,8 @@ pub fn prefs_post(arg: &str) {
         let send = |tok: &str| omega_api("POST", path, body, tok).map(|(st, _)| st);
         let mut st = send(&omega_token(false));
         if st == Some(403) { st = send(&omega_token(true)); }
+        // the dock installed alone: its own settings go straight to settings.json
+        if st.is_none() && what == "prefs" && !engine_installed() { say(Msg::PrefsDone { what: what.to_string(), ok: dock_only_save(body) }); return; }
         say(Msg::PrefsDone { what: what.to_string(), ok: st == Some(200) });
     });
 }

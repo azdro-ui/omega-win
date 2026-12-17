@@ -75,11 +75,11 @@ fn main() {
             // --hwnd <n> --auto: started by the dock when a game comes to the front; runs until the game closes
             let auto = flag("--auto");
             let upscale = if flag("--upscale") { Some(true) } else if flag("--no-upscale") { Some(false) } else { None };
-            pass(&t, Opts { no_priority: flag("--no-priority"), flow: !flag("--no-flow"), pano: !flag("--no-pano"), walk: extras.walk, objects: extras.objects, sim: flag("--sim"), warp: !flag("--no-warp"), hud: !flag("--no-hud"), flat: flag("--flat"), predict: num("--predict", 0.0),
+            pass(&t, Opts { no_priority: flag("--no-priority"), flow: !flag("--no-flow"), pano: !flag("--no-pano"), walk: extras.walk, objects: extras.objects, sim: flag("--sim"), warp: !flag("--no-warp"), hud: !flag("--no-hud"), flat: flag("--flat"), predict: num("--predict", 1.0),
                 margin: (num("--margin", 1.0) * 1e4) as i64, secs: if auto { 0.0 } else { num("--secs", 20.0) }, auto, upscale })
         }
         else if flag("--list") { for (_, t) in windows_list() { println!("{t}"); } Ok(()) }
-        else { println!("omega-turbo --list | --testgame [--sim] [--fps 40] [--fullscreen] [--secs 15] | --pass <parte do título> | --hwnd <n> [--auto] [--upscale|--no-upscale] [--sim] [--no-warp] [--no-hud] [--flat] [--predict 0..1] [--margin ms] [--secs 20 (0 = até o jogo fechar)]"); Ok(()) };
+        else { println!("omega-turbo --list | --testgame [--sim] [--fps 40] [--fullscreen] [--secs 15] | --pass <parte do título> | --hwnd <n> [--auto] [--upscale|--no-upscale] [--sim] [--no-warp] [--no-hud] [--flat] [--predict 0..1 (1)] [--margin ms] [--secs 20 (0 = até o jogo fechar)]"); Ok(()) };
     if let Err(e) = r { eprintln!("erro: {e}"); std::process::exit(1); }
 }
 
@@ -407,7 +407,7 @@ fn pass(want: &str, o: Opts) -> Result<()> {
                 let dt = (t - last_t) as f64 / 1e7; last_t = t;
                 s.time[0] += dt;
                 // each reason on its own (they used to share one line, and a session hidden 99% of the time couldn't say why)
-                let why = if want && visible { 1 } else if !front { 4 } else if cursor { 5 } else if ready && !s.ok_now { 6 } else if !ready { 2 } else { 3 };
+                let why = if want && visible { 1 } else if !front { 4 } else if cursor { 5 } else if ready && !s.ok_now { 6 } else if !ready { 2 } else if fast { 3 } else { 6 };   // last: wanted again, waiting the 1 s before showing
                 s.time[why] += dt;
                 let state = STATES[why];
                 if state != s.state { s.changes.push((t, state)); }
@@ -839,12 +839,15 @@ fn report(s: &Shared, sim: bool) {
     for x in &s.shown {
         let v = x.vb + per;   // composed: shown the refresh after the one it was presented for
         let rate = input::sim_rate(v);
-        if rate.abs() < 1500.0 { continue; }
+        // moving, or stopped in the last 15 ms (where a prediction would overshoot the stop): position errors count;
+        // the camera's age only while moving (it's the error divided by the speed)
+        let moving = rate.abs() >= 1500.0;
+        if !moving && !(1..=3).any(|i| input::sim_rate(v - i * 50_000).abs() >= 1500.0) { continue; }
         let Some(r) = by_id.get(&x.frame) else { continue };
         let (yf, yv, d, fu) = (input::sim_x(r.sample) * input::SIM_RAD, input::sim_x(v) * input::SIM_RAD, x.yaw as f64, x.f as f64);
         // what the centre of the screen shows: the real frame's content at fu·tan(d), in the true camera's angles
         let shown = yf + (fu * d.tan() / f_true).atan();
-        turbo.push((yv - shown) / (rate * input::SIM_RAD) * 1e3);
+        if moving { turbo.push((yv - shown) / (rate * input::SIM_RAD) * 1e3); }
         e_mid.push((f_true * (yv - shown).tan()).abs());
         // near the edges (80% of the way from the centre): where the Turbo puts what should be there, rotated vs flat
         for xe in [-0.8, 0.8].map(|k| k * s.size.0 as f64 / 2.0) {

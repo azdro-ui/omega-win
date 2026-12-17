@@ -361,6 +361,17 @@ impl Ajustes {
             Sec::Root => {
                 let prof = self.profile_on().map_or("Ajustes próprios".to_string(), |i| PROFILES[i].1.to_string());
                 let nav = |sec, title, icon, color| Spec::Nav { sec, title, icon, color, sub: String::new() };
+                // installed as "só o deck": only the dock's own screens (no memory engine, Console, games or Turbo here)
+                if self.p.get("dockonly").and_then(Value::as_bool) == Some(true) {
+                    return ("Do seu jeito.", "Tudo salva sozinho e vale na hora.".into(), vec![
+                        g(None, vec![
+                            nav(Sec::Dock, "Dock", "aj-dock", Rgba(10, 132, 255, 1.0)),
+                            nav(Sec::Baterias, "Baterias", "aj-battery", Rgba(48, 209, 88, 1.0)),
+                        ]),
+                        g(None, vec![Spec::Text("Instalado só o deck: memória, Modo Console, jogos e Turbo ficaram de fora. Para tê-los, rode o instalador do Omega de novo e escolha o Omega completo.".into())]),
+                        g(None, vec![Spec::Button { title: "Configurações do Windows", hint: "As configurações do próprio Windows.".into(), label: "Abrir", act: "windows", danger: false }]),
+                    ]);
+                }
                 ("Do seu jeito.", "Tudo salva sozinho e vale na hora. Se não souber o que mexer, escolha um perfil e pronto: o resto já vem ajustado.".into(), vec![
                     g(None, vec![Spec::Nav { sec: Sec::Perfil, title: "Perfil", icon: "aj-star", color: Rgba(175, 82, 222, 1.0), sub: prof }]),
                     g(None, vec![
@@ -393,6 +404,8 @@ impl Ajustes {
                 beh.push(t("/dock/previews", "Miniaturas das janelas", Some("Pare o mouse sobre um programa aberto para ver as janelas dele, com um X para fechar.")));
                 if adv { beh.push(sl("/dock/preview_ms", "Tempo até a miniatura aparecer", None, "ms", 50)); }
                 beh.push(t("/dock/badges", "Número de mensagens não lidas", Some("Aparece sobre o ícone do WhatsApp, Teams, Outlook…")));
+                beh.push(t("/dock/win_start", "Tecla Windows abre o menu do Omega", Some("Win sozinha abre o nosso Iniciar; Win+E, Win+D e as outras combinações continuam do Windows")));
+                beh.push(t("/dock/pendencias", "Pendências dos apps", Some("Um ponto azul enquanto algo baixa, âmbar quando uma notificação espera você; passe o mouse para ver a lista")));
                 beh.push(t("/dock/win_numbers", "Atalho Win + 1 a 9", Some("Abre o programa na posição correspondente do dock. Fica desligado durante jogos.")));
                 ("Dock", "A barra no pé da tela: o que aparece nela, como ela reage ao mouse e quando sai da frente.".into(), vec![
                     g(Some("O que aparece no dock"), slots.iter().map(|&(k, n)| t(k, n, None)).collect()),
@@ -466,7 +479,7 @@ impl Ajustes {
                     g(Some("Reconhecer jogos"), rec),
                     g(Some("Omega Turbo"), turbo),
                     g(Some("Enquanto você joga"), vec![t("/games/perf_mode", "Deixar o Windows mais leve durante o jogo", Some("Desliga efeitos visuais do Windows enquanto o jogo está aberto; tudo volta ao sair.")),
-                        t("/games/perf_animations", "Desligar as animações das janelas e menus", None), t("/games/perf_transparency", "Desligar os efeitos de vidro (transparência)", None)]),
+                        t("/games/perf_animations", "Desligar as animações das janelas e menus", None)]),
                     g(Some("Placa de vídeo (NVIDIA)"), vec![Spec::Gpu { r: "gamebar-presence", title: "Fechar um processo da Xbox que causa travadas", hint: "Medido no The Last of Us: 8% mais FPS e 35% menos travadas. Volta sozinho depois do jogo." },
                         Spec::Gpu { r: "vrr-sync", title: "Imagem sem rasgos em monitores G-Sync / FreeSync", hint: "Se o seu monitor suporta, ajusta a placa de vídeo para a imagem não rasgar nem atrasar. Dá para desfazer a qualquer momento." }]),
                 ])

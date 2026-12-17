@@ -14,8 +14,11 @@
 //! Each activity has an entrance, a loop and an exit; switching plays exit(old) then entrance(new). The three laptop
 //! activities share the laptop: switching among them only wipes the screen. A short "thinking" between two tool calls
 //! isn't acted out (it must last 2 s), so the scene doesn't flicker on every call.
+//! And an easter egg: a new song on Spotify, he puts on headphones and dances to its beat (clawd_dance.rs).
 use crate::pixel::*;
 use std::time::{Duration, Instant};
+#[path = "clawd_dance.rs"]
+mod dance;
 
 pub const W: i32 = 34;
 pub const H: i32 = 15;
@@ -85,10 +88,19 @@ const MIN_LOOP: Duration = Duration::from_millis(900);
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Phase { In, Loop, Out(Act), Swap(Act) }
 
-pub struct Clawd { act: Act, phase: Phase, t0: Instant, target: Act, since: Instant }
+pub struct Clawd { act: Act, phase: Phase, t0: Instant, target: Act, since: Instant, music: Option<dance::Music> }
 
 impl Clawd {
-    pub fn new(a: Act, now: Instant) -> Clawd { Clawd { act: a, phase: Phase::In, t0: now, target: a, since: now } }
+    pub fn new(a: Act, now: Instant) -> Clawd { Clawd { act: a, phase: Phase::In, t0: now, target: a, since: now, music: None } }
+    /// headphones on, dancing (until `stop_dance`)
+    pub fn dance(&mut self, now: Instant) { if self.music.is_none() { self.music = Some(dance::Music::new(now)); } }
+    /// back to work: whatever he should be doing comes in with its entrance
+    pub fn stop_dance(&mut self, now: Instant) {
+        if self.music.take().is_some() { self.act = self.target; self.phase = Phase::In; self.t0 = now; }
+    }
+    pub fn dancing(&self) -> bool { self.music.is_some() }
+    /// the music's level now (0..1), while dancing: true on a beat
+    pub fn hear(&mut self, peak: f32, now: Instant) -> bool { self.music.as_mut().is_some_and(|m| m.feed(peak, now)) }
     pub fn set(&mut self, a: Act, now: Instant) { if a != self.target { self.target = a; self.since = now; } }
     fn advance(&mut self, now: Instant) {
         let t = now.duration_since(self.t0).as_secs_f32();
@@ -114,9 +126,10 @@ impl Clawd {
     }
     /// draws the frame for `now`
     pub fn frame(&mut self, now: Instant, cv: &mut Canvas) {
+        cv.clear();
+        if let Some(m) = &mut self.music { m.draw(cv, now); return; }
         self.advance(now);
         let t = now.duration_since(self.t0).as_secs_f32();
-        cv.clear();
         let k = match self.phase { Phase::In => K::In(t), Phase::Loop => K::Loop(t), Phase::Out(_) => K::Out(t), Phase::Swap(from) => K::Swap(from, t) };
         draw(cv, self.act, k);
     }

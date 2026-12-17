@@ -11,6 +11,7 @@
     --blue: #3884fc; --blue-ink: #1f5fcc; --blue-wash: rgba(56,132,252,.10); --blue-ring: rgba(56,132,252,.35); --ok: #2f8a5b; --bad: #c4452f;
     --serif: "Tiempos Headline", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
     --sans: "Styrene A", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --spring: cubic-bezier(.2, 1.25, .3, 1); --soft: cubic-bezier(.2, 1, .3, 1);
     color-scheme: light dark;
   }
   @media (prefers-color-scheme: dark) {
@@ -19,61 +20,146 @@
   * { box-sizing: border-box; }
   html, body { height: 100%; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; display: flex; flex-direction: column; overflow: hidden; user-select: none; }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 18px 28px 0; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 16px 28px 0; }
   .brand { display: flex; align-items: center; gap: 10px; font: 600 18px var(--serif); }
   .brand svg { width: 22px; height: 22px; }
-  .dots { display: flex; gap: 6px; align-items: center; color: var(--ink-3); font-size: 12.5px; }
-  .dots i { width: 7px; height: 7px; border-radius: 2px; background: var(--line); display: inline-block; transition: background .3s, transform .3s; }
-  .dots i.on { background: var(--blue); transform: scale(1.25); }
-  .dots i.done { background: var(--blue); opacity: .45; }
-  main { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 14px 28px 0; min-height: 0; }
-  .stage { position: relative; width: 100%; max-width: 640px; border-radius: 18px; background: var(--stage); border: 1px solid var(--line); display: grid; place-items: center; padding: 14px 0 6px; flex: none; }
-  canvas { width: 432px; height: 216px; image-rendering: pixelated; cursor: pointer; }
-  .bubble { position: relative; margin: 14px auto 0; max-width: 560px; min-height: 52px; padding: 12px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; font: 500 16.5px/1.45 var(--serif); text-align: center; color: var(--ink); flex: none; }
+  /* the steps: a track that fills, not just dots */
+  .track { position: relative; width: 190px; height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+  .track i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 99px; background: var(--blue); transition: width .7s var(--soft); }
+  .track-label { color: var(--ink-3); font-size: 12.5px; margin-right: 10px; transition: opacity .3s; }
+  .steps-top { display: flex; align-items: center; }
+  main { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 12px 28px 0; min-height: 0; }
+  .stage { position: relative; width: 100%; max-width: 680px; border-radius: 18px; background: var(--stage); border: 1px solid var(--line); display: grid; place-items: center; padding: 12px 0 4px; flex: none; transition: padding .5s var(--soft); }
+  canvas { width: 432px; height: 216px; image-rendering: pixelated; cursor: pointer; transition: width .55s var(--soft), height .55s var(--soft); }
+  body.compact canvas { width: 216px; height: 108px; }
+  body.mid canvas { width: 324px; height: 162px; }
+  body.compact .stage { padding: 6px 0 2px; }
+  .bubble { position: relative; margin: 12px auto 0; max-width: 600px; min-height: 48px; padding: 11px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; font: 500 16px/1.45 var(--serif); text-align: center; color: var(--ink); flex: none; }
   .bubble::before { content: ""; position: absolute; top: -8px; left: 50%; width: 14px; height: 14px; background: var(--panel); border-left: 1px solid var(--line); border-top: 1px solid var(--line); transform: translateX(-50%) rotate(45deg); }
   .bubble .caret { display: inline-block; width: .5ch; animation: blink 1s steps(1) infinite; color: var(--blue); }
   @keyframes blink { 50% { opacity: 0; } }
-  .screen { width: 100%; max-width: 640px; margin-top: 16px; flex: 1; min-height: 0; overflow: auto; display: none; animation: rise .45s cubic-bezier(.2,1,.3,1); }
-  .screen.on { display: block; }
+  /* screens slide: forward from the right, back from the left */
+  .screen { width: 100%; max-width: 680px; margin-top: 14px; flex: 1; min-height: 0; overflow: auto; display: none; padding: 2px 2px 8px; scrollbar-width: thin; }
+  .screen.on { display: block; animation: in-fwd .5s var(--soft); }
+  .screen.on.back { animation: in-back .5s var(--soft); }
+  @keyframes in-fwd { from { opacity: 0; transform: translateX(36px); } }
+  @keyframes in-back { from { opacity: 0; transform: translateX(-36px); } }
+  .screen.on > * { animation: rise .55s var(--soft) both; }
+  .screen.on > *:nth-child(2) { animation-delay: .05s; } .screen.on > *:nth-child(3) { animation-delay: .1s; } .screen.on > *:nth-child(4) { animation-delay: .15s; }
   @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
-  h1 { font: 500 30px/1.15 var(--serif); letter-spacing: -.02em; margin: 0 0 6px; text-align: center; }
-  p.sub { color: var(--ink-2); text-align: center; margin: 0 auto; max-width: 520px; }
+  h1 { font: 500 29px/1.15 var(--serif); letter-spacing: -.02em; margin: 0 0 6px; text-align: center; }
+  h2 { font: 600 12px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); margin: 16px 2px 8px; }
+  p.sub { color: var(--ink-2); text-align: center; margin: 0 auto; max-width: 540px; }
   .comps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .comp { position: relative; text-align: left; border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 13px 14px 13px 46px; cursor: pointer; font: inherit; color: inherit; transition: border-color .2s, box-shadow .2s, transform .15s; }
-  .comp:hover { border-color: var(--ink-3); }
-  .comp:active { transform: scale(.99); }
+  .comp { position: relative; text-align: left; border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 13px 14px 13px 46px; cursor: pointer; font: inherit; color: inherit; transition: border-color .2s, box-shadow .25s, transform .25s var(--spring), background .2s; }
+  .comp:hover { border-color: var(--ink-3); transform: translateY(-1px); box-shadow: 0 6px 18px rgba(0,0,0,.06); }
+  .comp:active { transform: scale(.985); }
   .comp:focus-visible { outline: none; box-shadow: 0 0 0 4px var(--blue-ring); }
   .comp b { display: block; font-weight: 600; }
   .comp small { display: block; color: var(--ink-2); font-size: 13px; line-height: 1.4; margin-top: 2px; }
-  .comp .box { position: absolute; left: 14px; top: 15px; width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--ink-3); display: grid; place-items: center; transition: .2s; }
+  .comp .box { position: absolute; left: 14px; top: 15px; width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--ink-3); display: grid; place-items: center; transition: .25s var(--spring); }
   .comp[aria-checked="true"] { border-color: var(--blue); background: linear-gradient(var(--blue-wash), var(--blue-wash)), var(--panel); }
-  .comp[aria-checked="true"] .box { background: var(--blue); border-color: var(--blue); }
-  .comp[aria-checked="true"] .box::after { content: ""; width: 9px; height: 5px; border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: translateY(-1px) rotate(-45deg); }
+  .comp[aria-checked="true"] .box { background: var(--blue); border-color: var(--blue); transform: scale(1.06); }
+  .comp[aria-checked="true"] .box::after { content: ""; width: 9px; height: 5px; border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: translateY(-1px) rotate(-45deg); animation: tick .3s var(--spring); }
+  @keyframes tick { from { transform: translateY(-1px) rotate(-45deg) scale(.2); } }
   .comp .tag { display: inline-block; margin-top: 6px; font-size: 11.5px; font-weight: 600; color: var(--blue-ink); background: var(--blue-wash); border-radius: 6px; padding: 1px 7px; }
   .comp[disabled] { opacity: .5; cursor: not-allowed; }
   .comp[role="radio"] .box { border-radius: 50%; }
   .comp[disabled] .tag { color: var(--ink-3); background: var(--line-2); }
-  .steps { list-style: none; margin: 0 auto; padding: 0; max-width: 420px; }
-  .steps li { display: flex; align-items: center; gap: 12px; padding: 7px 4px; color: var(--ink-3); transition: color .3s; }
-  .steps li .st { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--line); flex: none; display: grid; place-items: center; font-size: 12px; transition: .3s; }
-  .steps li.run { color: var(--ink); font-weight: 600; }
+  /* the two ways to install: big cards */
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+  .mode { padding: 16px 16px 16px 50px; min-height: 118px; }
+  .mode b { font: 600 17px var(--serif); }
+  .mode ul { margin: 6px 0 0; padding-left: 16px; color: var(--ink-2); font-size: 12.8px; line-height: 1.5; }
+  /* ---- the live preview of the dock */
+  .preview { position: relative; height: 128px; border-radius: 16px; overflow: hidden; border: 1px solid var(--line);
+    background: radial-gradient(120% 140% at 20% 10%, #6aa8ff 0%, #3a5fd0 38%, #241e52 72%, #14112b 100%); }
+  .preview .wall-win { position: absolute; left: 50%; top: 10px; width: 64%; height: 70px; transform: translateX(-50%); border-radius: 10px; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.18); transition: opacity .5s var(--soft), transform .5s var(--soft); }
+  .preview .wall-win::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 14px; border-radius: 10px 10px 0 0; background: rgba(255,255,255,.18); }
+  .preview.max .wall-win { left: 0; top: 0; width: 100%; height: 100%; transform: none; border-radius: 0; }
+  .pdock { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; align-items: flex-end; gap: 3px; padding: 6px 10px; height: 46px;
+    border-radius: 23px; background: rgba(22,22,26,.62); backdrop-filter: blur(18px) saturate(1.4); border: 1px solid rgba(255,255,255,.12); box-shadow: 0 10px 30px rgba(0,0,0,.35);
+    transition: transform .6s var(--spring), opacity .4s; }
+  .preview.max.autohide .pdock { transform: translate(-50%, 70px); opacity: .0; }
+  .preview.max.autohide:hover .pdock { transform: translateX(-50%); opacity: 1; }
+  .pi { position: relative; width: 30px; height: 30px; flex: none; border-radius: 9px; transform-origin: 50% 100%; transition: width .18s var(--soft), height .18s var(--soft), opacity .35s, margin .35s var(--soft); display: grid; place-items: center; font: 700 10px var(--sans); color: #fff; }
+  .pi.gone { width: 0 !important; opacity: 0; margin: 0 -1.5px; overflow: hidden; }
+  .pi.sep { width: 1px; height: 22px; margin: 0 5px 4px; background: rgba(255,255,255,.18); border-radius: 0; }
+  .pi.sys { width: 22px; height: 22px; border-radius: 6px; background: rgba(255,255,255,.12); margin-bottom: 4px; }
+  .pi.claude { width: 92px; height: 30px; border-radius: 9px; background: rgba(255,255,255,.07); justify-content: start; padding-left: 6px; gap: 5px; display: flex; align-items: center; font: 600 10px var(--sans); color: #e8c2b0; }
+  .pi.claude::before { content: ""; width: 18px; height: 10px; border-radius: 2px; background: #d97757; box-shadow: inset 3px 3px 0 -2px #1f1a18, inset -3px 3px 0 -2px #1f1a18; }
+  .pi .dot { position: absolute; left: -2px; top: -2px; width: 8px; height: 8px; border-radius: 50%; background: #0a84ff; box-shadow: 0 0 0 1.5px rgba(22,22,26,.8); transition: transform .3s var(--spring); }
+  .pi .dot.amber { background: #ffb340; }
+  .pi .badge { position: absolute; right: -3px; top: -3px; min-width: 13px; height: 13px; padding: 0 3px; border-radius: 7px; background: #ff3b30; font: 700 8.5px/13px var(--sans); color: #fff; text-align: center; transition: transform .3s var(--spring); }
+  .pi .run { position: absolute; bottom: -5px; left: 50%; width: 4px; height: 2px; border-radius: 1px; background: rgba(255,255,255,.55); transform: translateX(-50%); }
+  .noflag .dot, .nobadge .badge { transform: scale(0); }
+  .ptip { position: absolute; bottom: 62px; left: 0; padding: 3px 9px; border-radius: 8px; background: rgba(22,22,26,.85); color: #fff; font: 600 11px var(--sans); white-space: nowrap; opacity: 0; transform: translate(-50%, 4px); transition: opacity .15s, transform .2s var(--soft); pointer-events: none; }
+  .ptip.on { opacity: 1; transform: translate(-50%, 0); }
+  .pthumb { position: absolute; bottom: 62px; left: 0; width: 120px; height: 66px; border-radius: 10px; background: rgba(22,22,26,.8); border: 1px solid rgba(255,255,255,.15); transform: translate(-50%, 8px) scale(.92); opacity: 0; transition: opacity .2s, transform .35s var(--spring); pointer-events: none; }
+  .pthumb::after { content: ""; position: absolute; inset: 14px 8px 8px; border-radius: 5px; background: linear-gradient(135deg, rgba(255,255,255,.25), rgba(255,255,255,.06)); }
+  .pthumb.on { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  .pcaption { position: absolute; left: 12px; top: 8px; font: 600 11px var(--sans); color: rgba(255,255,255,.8); letter-spacing: .02em; }
+  /* ---- the personalization controls */
+  .rows { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; transition: border-color .2s, transform .2s var(--spring); text-align: left; font: inherit; color: inherit; }
+  .row:hover { border-color: var(--ink-3); }
+  .row:active { transform: scale(.985); }
+  .row:focus-visible { outline: none; box-shadow: 0 0 0 4px var(--blue-ring); }
+  .row .t { flex: 1; min-width: 0; }
+  .row b { display: block; font-weight: 600; font-size: 14px; }
+  .row small { display: block; color: var(--ink-2); font-size: 12px; line-height: 1.35; }
+  .sw { position: relative; flex: none; width: 40px; height: 24px; border-radius: 99px; background: var(--line); transition: background .25s; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .35s var(--spring); }
+  .row[aria-checked="true"] .sw { background: var(--blue); }
+  .row[aria-checked="true"] .sw::after { transform: translateX(16px); }
+  .wide { grid-column: 1 / -1; cursor: default; }
+  input[type=range] { flex: 1; accent-color: var(--blue); }
+  .val { width: 54px; text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 13px; }
+  .seg { display: inline-flex; padding: 2px; border-radius: 10px; background: var(--line-2); border: 1px solid var(--line); }
+  .seg button { font: 600 12.5px var(--sans); color: var(--ink-2); background: none; border: 0; padding: 5px 11px; border-radius: 8px; cursor: pointer; transition: background .2s, color .2s; }
+  .seg button.on { background: var(--panel); color: var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font: 600 12.5px var(--sans); padding: 6px 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); cursor: pointer; transition: .25s var(--spring); }
+  .chip[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; transform: scale(1.02); }
+  .chip:active { transform: scale(.95); }
+  /* ---- installing: one bar for everything, and one per step */
+  .prog { max-width: 520px; margin: 4px auto 0; }
+  .prog .top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .prog .top b { font: 500 18px var(--serif); }
+  .prog .top span { font-variant-numeric: tabular-nums; color: var(--ink-2); font-weight: 600; }
+  .big { position: relative; height: 12px; border-radius: 99px; background: var(--line); overflow: hidden; }
+  .big i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 99px; background: linear-gradient(90deg, #3884fc, #6aa8ff); transition: width .35s linear; }
+  .big i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.45), transparent); transform: translateX(-100%); animation: shimmer 1.4s infinite; }
+  .big.done i::after { display: none; }
+  @keyframes shimmer { to { transform: translateX(100%); } }
+  .steps { list-style: none; margin: 16px auto 0; padding: 0; max-width: 520px; display: grid; gap: 6px; }
+  .steps li { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 12px; border: 1px solid transparent; color: var(--ink-3); transition: background .3s, border-color .3s, color .3s; animation: rise .45s var(--soft) both; }
+  .steps li .st { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center; font-size: 12px; transition: .3s; }
+  .steps li .mini { grid-column: 2 / 4; height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: -2px; opacity: 0; transition: opacity .3s; }
+  .steps li .mini i { display: block; height: 100%; width: 0; background: var(--blue); transition: width .3s linear; }
+  .steps li .when { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .steps li.run { color: var(--ink); font-weight: 600; background: var(--panel); border-color: var(--line); }
   .steps li.run .st { border-color: var(--blue); border-top-color: transparent; animation: spin .8s linear infinite; }
+  .steps li.run .mini { opacity: 1; }
   .steps li.done { color: var(--ink-2); }
-  .steps li.done .st { background: var(--blue); border-color: var(--blue); color: #fff; animation: pop .35s cubic-bezier(.3,1.6,.5,1); }
-  .steps li.err .st { background: var(--bad); border-color: var(--bad); color: #fff; }
+  .steps li.done .st { background: var(--blue); border-color: var(--blue); color: #fff; animation: pop .45s var(--spring); }
+  .steps li.err { color: var(--bad); }
+  .steps li.err .st { background: var(--bad); border-color: var(--bad); color: #fff; animation: pop .45s var(--spring); }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @keyframes pop { from { transform: scale(.4); } }
-  .bar { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; max-width: 420px; margin: 14px auto 0; }
-  .bar i { height: 8px; border-radius: 2px; background: var(--line); transition: background .25s; }
-  .bar i.on { background: var(--blue); }
-  footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 28px 20px; }
-  footer .note { color: var(--ink-3); font-size: 12.5px; }
-  .btn { font: 600 14.5px var(--sans); border-radius: 11px; padding: 10px 20px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; transition: .15s; }
+  @keyframes pop { from { transform: scale(.3); } }
+  footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 28px 18px; }
+  footer .note { color: var(--ink-3); font-size: 12.5px; transition: opacity .3s; }
+  .btn { font: 600 14.5px var(--sans); border-radius: 11px; padding: 10px 20px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; transition: background .15s, border-color .15s, transform .2s var(--spring), box-shadow .2s; }
   .btn:hover { border-color: var(--ink-3); }
-  .btn.pri { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .btn:active { transform: scale(.96); }
+  .btn.pri { background: var(--blue); border-color: var(--blue); color: #fff; box-shadow: 0 6px 18px rgba(56,132,252,.28); }
   .btn.pri:hover { background: var(--blue-ink); border-color: var(--blue-ink); }
   .btn:focus-visible { outline: none; box-shadow: 0 0 0 4px var(--blue-ring); }
-  .btn[disabled] { opacity: .45; cursor: default; }
+  .btn[disabled] { opacity: .45; cursor: default; box-shadow: none; }
+  .sum { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 18px auto 12px; max-width: 560px; }
+  .pill { font: 600 13px var(--sans); padding: 7px 13px; border-radius: 99px; background: var(--blue-wash); color: var(--blue-ink); border: 1px solid var(--blue-ring); animation: pop-in .5s var(--spring) both; }
+  .pill.bad { background: rgba(196,69,47,.1); color: var(--bad); border-color: rgba(196,69,47,.35); }
+  @keyframes pop-in { from { opacity: 0; transform: scale(.6) translateY(6px); } }
   pre.log { white-space: pre-wrap; font: 12px/1.45 "Cascadia Code", Consolas, monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; max-height: 150px; overflow: auto; color: var(--ink-2); user-select: text; }
   .demo { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); font-size: 11.5px; font-weight: 600; color: var(--blue-ink); background: var(--blue-wash); padding: 2px 10px; border-radius: 99px; display: none; }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
@@ -83,7 +169,7 @@
 <div class="demo" id="demo">modo de ensaio: nada será instalado</div>
 <header>
   <div class="brand"><svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="#3884FC" d="M2 0h4v1h-4ZM1 1h6v1h-6ZM0 2h2v1h-2ZM6 2h2v1h-2ZM0 3h2v1h-2ZM6 3h2v1h-2ZM0 4h2v1h-2ZM6 4h2v1h-2ZM1 5h2v1h-2ZM5 5h2v1h-2ZM2 6h1v1h-1ZM5 6h1v1h-1ZM0 7h3v1h-3ZM5 7h3v1h-3Z"/></svg>Omega</div>
-  <div class="dots" aria-hidden="true"><i id="d0"></i><i id="d1"></i><i id="d2"></i><i id="d3"></i><i id="d4"></i></div>
+  <div class="steps-top" aria-hidden="true"><span class="track-label" id="tlabel">Boas-vindas</span><div class="track"><i id="tfill"></i></div></div>
 </header>
 <main>
   <div class="stage"><canvas id="cv" width="432" height="216" aria-label="Omeguinha, o mascote do Omega"></canvas></div>
@@ -91,14 +177,23 @@
 
   <section class="screen on" id="s-welcome">
     <h1 id="w-title">Seu Windows, mais leve.</h1>
-    <p class="sub" id="w-sub">O Omega troca a barra de tarefas por um dock vivo, cuida da memória enquanto você usa o PC e prepara tudo para os seus jogos.</p>
+    <p class="sub" id="w-sub">Escolha como você quer o Omega. Dá para mudar depois, rodando o instalador de novo.</p>
+    <div class="modes" id="modes" role="radiogroup" aria-label="Como instalar"></div>
     <div class="comps" id="opts" role="group" aria-label="Opções" hidden style="margin-top:16px"></div>
   </section>
 
-  <section class="screen" id="s-quiz">
-    <p class="sub" id="q-count" style="font-size:12.5px;color:var(--ink-3)"></p>
-    <h1 id="q-title" style="font-size:24px;margin-bottom:14px"></h1>
-    <div class="comps" id="q-opts" role="radiogroup" aria-labelledby="q-title"></div>
+  <section class="screen" id="s-custom">
+    <div class="preview" id="pv" aria-label="Prévia do dock">
+      <div class="wall-win"></div>
+      <span class="pcaption" id="pcap">Passe o mouse no dock</span>
+      <div class="pdock" id="pdock"></div>
+      <div class="ptip" id="ptip"></div>
+      <div class="pthumb" id="pthumb"></div>
+    </div>
+    <h2>A barra</h2>
+    <div class="rows" id="r-dock"></div>
+    <h2 id="h-omega">O Omega</h2>
+    <div class="rows" id="r-omega"></div>
   </section>
 
   <section class="screen" id="s-choose">
@@ -106,13 +201,14 @@
   </section>
 
   <section class="screen" id="s-install">
+    <div class="prog"><div class="top"><b id="p-title">Instalando</b><span id="p-pct">0%</span></div><div class="big" id="big"><i id="bigfill"></i></div></div>
     <ul class="steps" id="steps"></ul>
-    <div class="bar" id="bar"></div>
   </section>
 
   <section class="screen" id="s-done">
     <h1 id="done-title">Tudo pronto.</h1>
-    <p class="sub" id="done-sub">O Omega já está rodando. Tudo se ajusta nos Ajustes do dock, quando quiser: logo do Windows, depois a engrenagem.</p>
+    <p class="sub" id="done-sub">O Omega já está rodando. Tudo se ajusta nos Ajustes do dock, quando quiser: o logo do Windows, depois o Ω.</p>
+    <div class="sum" id="sum"></div>
     <pre class="log" id="log" hidden></pre>
   </section>
 </main>
@@ -120,10 +216,9 @@
   <span class="note" id="note">Leva menos de um minuto.</span>
   <div style="display:flex;gap:10px">
     <button class="btn" id="back" hidden>Voltar</button>
-    <button class="btn pri" id="next">Vamos lá</button>
+    <button class="btn pri" id="next">Continuar</button>
   </div>
 </footer>
-
 <script>
 const TOKEN = "__TOKEN__";
 const $ = (id) => document.getElementById(id);
@@ -202,10 +297,6 @@ function appWindow(x, y, frozen) {
   rect(x + 1, y + 2, 7, 4, frozen ? "#E6F0FF" : C.white);
   if (frozen) { px(x + 4, y + 3, C.blue); px(x + 3, y + 4, C.blue); px(x + 5, y + 4, C.blue); px(x + 4, y + 5, C.blue); px(x + 4, y + 4, C.white); }
 }
-function folder(x, y) {   // Rusty Files: a folder with its orange tab
-  sprite(x, y, ["###.....", "########", "########", "########", "########"], (ch) => ch && "#FF6A1A");
-  rect(x + 1, y + 2, 6, 2, "#FF8A3D");
-}
 function dust(cx, ground, p) {   // two puffs drifting out
   if (p <= 0 || p >= 1) return;
   const d = lerp(2, 6, p);
@@ -281,12 +372,6 @@ const SCENES = {
     if (f && Math.floor(t * 2) % 2) glyph(MIDX + 17, GROUND - 13, "z", C.sky);
     omega(MIDX - 5, GROUND + (t > 1.1 && t < 1.4 ? hop(prog(t, 1.1, 1.4), 2) : 0), { look: 1, headset: base.headset, happy: f });
   },
-  rustyfiles(t) {   // a folder falls from the sky; Omeguinha looks up, catches it on its head and bounces with it
-    const land = t >= .85, h = t > 1.3 ? hop(prog((t - 1.3) % .7, 0, .45), 3) : 0;
-    const o = omega(MIDX, GROUND + h, { shape: t > .85 && t < 1.0 ? "sq" : "n", up: !land, happy: t > 1.3, headset: base.headset });
-    if (t > .2) folder(MIDX - 4, land ? o.y - 5 : lerp(-6, GROUND - 13, easeIn(prog(t, .2, .85))));
-    if (t > 1.4 && Math.floor(t * 3) % 2) glyph(MIDX + 7, GROUND - 15, "+", C.amber);
-  },
   visual(t) {   // a light, square window; Omeguinha walks past it with a brush: it turns dark, blue title, round corners
     const wx = MIDX + 2, wy = GROUND - 10, W = 14, H = 8;
     const ox = t < .5 ? lerp(MIDX - 10, wx - 6, prog(t, 0, .5)) : t < 1.9 ? lerp(wx - 6, wx + W - 5, prog(t, .5, 1.9)) : lerp(wx + W - 5, MIDX - 9, easeOut(prog(t, 1.9, 2.4)));
@@ -354,39 +439,74 @@ function say(text) {
 }
 
 /* =====================================================================================================================
-   The flow: boas-vindas → componentes → instalação → pronto
+   The flow: boas-vindas (o Omega completo ou só o deck) → personalizar (com a prévia do dock) → componentes (só no
+   completo) → instalação → pronto. The uninstaller: boas-vindas → instalação → pronto.
    ===================================================================================================================== */
-let INFO = null, chosen = new Set(), screen = "welcome";
-function show(id, dot) {
+let INFO = null, chosen = new Set(), screen = "welcome", mode = "full";
+const ORDER = ["welcome", "custom", "choose", "install", "done"];
+const LABELS = { welcome: "Boas-vindas", custom: "Do seu jeito", choose: "Componentes", install: "Instalando", done: "Pronto" };
+function show(id) {
+  const back = ORDER.indexOf(id) < ORDER.indexOf(screen);
   screen = id;
-  document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("on", s.id === "s-" + id));
-  [0, 1, 2, 3, 4].forEach((i) => { $("d" + i).className = i < dot ? "done" : i === dot ? "on" : ""; });
+  document.querySelectorAll(".screen").forEach((s) => { s.classList.toggle("on", s.id === "s-" + id); s.classList.toggle("back", back); });
+  const path = UNINSTALL() ? ["welcome", "install", "done"] : mode === "deck" ? ["welcome", "custom", "install", "done"] : ORDER;
+  const k = Math.max(0, path.indexOf(id));
+  $("tfill").style.width = `${Math.round((k / (path.length - 1)) * 100)}%`;
+  $("tlabel").textContent = UNINSTALL() && id === "install" ? "Removendo" : LABELS[id];
+  // the personalization needs the room: Omeguinha steps back a little there and while installing
+  document.body.classList.toggle("compact", id === "custom" || id === "install" || id === "choose");
+  document.body.classList.toggle("mid", id === "welcome" || id === "done");
 }
 async function boot() {
   INFO = await api("/api/info");
   if (INFO.demo) $("demo").style.display = "block";
   INFO.components.forEach((c) => { if (c.available) chosen.add(c.id); });
-  show("welcome", 0);
+  show("welcome");
   if (UNINSTALL()) {
     document.title = "Desinstalar o Omega";
     $("demo").textContent = "modo de ensaio: nada será removido";
     $("w-title").textContent = "Desinstalar o Omega-Win?";
     $("w-sub").textContent = "O dock sai, a barra de tarefas do Windows volta, e a memória, a placa de vídeo e o visual voltam ao que eram antes do Omega.";
+    $("modes").hidden = true;
     renderOpts();
     $("next").textContent = "Desinstalar"; $("back").hidden = false; $("back").textContent = "Cancelar"; $("note").textContent = "O Windows vai pedir permissão uma vez.";
     setTimeout(() => { setScene("aw"); say(`Ah${INFO.user ? ", " + INFO.user : ""}… vai me desinstalar? Tudo bem: eu deixo o Windows do jeitinho que estava.`); }, 2700);
   } else {
-    setTimeout(() => say(`Oi${INFO.user ? ", " + INFO.user : ""}! Eu sou o Omeguinha. Vou instalar o Omega pra você.`), 900);
+    renderModes();
+    setTimeout(() => say(`Oi${INFO.user ? ", " + INFO.user : ""}! Eu sou o Omeguinha. Como você quer o Omega?`), 900);
   }
   setInterval(() => api("/api/ping", {}).catch(() => {}), 3000);
 }
 const UNINSTALL = () => INFO && INFO.mode === "uninstall";
-// the uninstaller's two choices, as cards like the components
+
+/* ---- the two ways to install */
+const MODES = [
+  { id: "full", t: "O Omega completo", d: ["O dock no lugar da barra de tarefas", "Memória mais livre enquanto você usa o PC", "Modo Console, placa de vídeo e Turbo nos jogos", "O visual do Windows no azul do Omega"], say: "O pacote completo! Eu cuido de tudo." },
+  { id: "deck", t: "Só o deck", d: ["Só a barra-deck no lugar da barra de tarefas", "Iniciar, pendências, prévias e o Claude nela", "Sem motor de memória, Console, Turbo ou visual", "Leve: nada roda além do dock"], say: "Só a barra, então. Leve e bonita." },
+];
+function renderModes() {
+  $("modes").replaceChildren(...MODES.map((m) => {
+    const b = document.createElement("button");
+    b.className = "comp mode"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(mode === m.id));
+    b.innerHTML = "<span class=\"box\"></span><b></b><ul></ul>";
+    b.querySelector("b").textContent = m.t;
+    b.querySelector("ul").replaceChildren(...m.d.map((x) => { const li = document.createElement("li"); li.textContent = x; return li; }));
+    b.addEventListener("mouseenter", () => { mouseLook = m.id === "full" ? -1 : 1; });
+    b.addEventListener("click", () => {
+      mode = m.id;
+      [...$("modes").children].forEach((c, i) => c.setAttribute("aria-checked", String(MODES[i].id === mode)));
+      setScene("happy"); say(m.say);
+    });
+    return b;
+  }));
+}
+
+/* ---- the uninstaller's choices */
 const OPTS = [
-  { id: "tools", name: "Remover as ferramentas que vieram com o Omega", desc: "Windhawk, Nilesoft Shell e Rusty Files, só os que o Omega instalou. Os que você já tinha antes ficam." },
+  { id: "tools", name: "Remover as ferramentas que vieram com o Omega", desc: "Windhawk e Nilesoft Shell (e o Rusty Files de versões antigas), só os que o Omega instalou. Os que você já tinha antes ficam." },
   { id: "purge", name: "Apagar minhas preferências", desc: "Configurações, ordem do dock e históricos da memória e dos jogos (~/.omega)." },
 ];
-const opts = new Set(["tools"]);   // back to how the PC was before: on unless the person unticks it
+const opts = new Set(["tools"]);
 function renderOpts() {
   const box = $("opts"); box.hidden = false;
   box.replaceChildren(...OPTS.map((o) => {
@@ -404,87 +524,179 @@ function renderOpts() {
   }));
 }
 
-/* ---- the quiz: a few questions, and the dock, the panel and the components come set up the way the answers say.
-   Every answer is a set of panel settings (~/.omega/settings.json) and components to add or leave out. */
-const QUIZ = [
-  { q: "Você joga no PC?", hi: "Primeiro: você joga?", a: [
-    { t: "Bastante", d: "Modo Console e placa de vídeo ligados, Windows mais leve durante o jogo.", set: { "/games/perf_mode": true, "/dock/omega_pill": true }, add: ["console", "gpu"], say: "Então eu preparo tudo pra hora do jogo!" },
-    { t: "De vez em quando", d: "Windows mais leve durante o jogo, sem pausar nada.", set: { "/games/perf_mode": true, "/dock/omega_pill": true }, drop: ["console"], say: "Beleza: leve no jogo, sem exagero." },
-    { t: "Não jogo", d: "Nada de modo jogo.", set: { "/games/perf_mode": false, "/dock/omega_pill": false }, drop: ["console", "gpu"], say: "Tranquilo, deixo os jogos de fora." }] },
-  { q: "Com uma janela maximizada, o dock…", hi: "E o dock, quando você maximiza uma janela?", a: [
-    { t: "Sai da frente", d: "Volta quando você encosta o mouse na borda de baixo da tela.", set: { "/dock/autohide": true }, say: "Ele some e volta na borda. Igual ao Mac." },
-    { t: "Fica sempre visível", d: "Sempre na tela, por cima das janelas.", set: { "/dock/autohide": false }, say: "Sempre à vista, então!" }] },
-  { q: "Quanto os ícones crescem sob o cursor?", hi: "Agora a parte divertida.", a: [
-    { t: "Bastante", d: "O efeito de lupa, bem visível.", set: { "/dock/magnify": 45 }, say: "Uau, bem grandões!" },
-    { t: "Na medida", d: "O jeito padrão do Omega.", set: { "/dock/magnify": 26 }, say: "Na medida certa." },
-    { t: "Nada", d: "Ícones quietos, sem lupa.", set: { "/dock/magnify": 0 }, say: "Quietinhos. Entendido." }] },
-  { q: "Que dock você prefere?", hi: "Quanta coisa cabe no seu dock?", a: [
-    { t: "Completo", d: "Música tocando, brilho, pen drives, captura de tela e área de trabalho.", set: { "/dock/show_media": true, "/dock/show_brightness": true, "/dock/show_drives": true, "/dock/show_capture": true, "/dock/show_desktop": true }, say: "Tudo à mão!" },
-    { t: "Essencial", d: "Apps, rede, som, relógio e Lixeira.", set: { "/dock/show_media": false, "/dock/show_brightness": false, "/dock/show_drives": false, "/dock/show_capture": false, "/dock/show_desktop": false }, say: "Menos é mais." }] },
-  { q: "Usa fone, mouse ou teclado sem fio?", hi: "Tem coisa sem fio por aí?", a: [
-    { t: "Sim", d: "Anéis de bateria no dock e aviso quando a bateria ficar baixa.", set: { "/dock/show_batteries": true, "/notify/low_battery": true }, say: "Eu fico de olho nas baterias." },
-    { t: "Não", d: "Sem anéis de bateria.", set: { "/dock/show_batteries": false, "/notify/low_battery": false }, say: "Tudo no fio, ok." }] },
-  { q: "Prévias das janelas ao parar o mouse num app?", hi: "Quase lá!", a: [
-    { t: "Sim, rápidas", d: "Aparecem quase na hora.", set: { "/dock/previews": true, "/dock/preview_ms": 300 }, say: "Rapidinhas." },
-    { t: "Sim, com calma", d: "Só quando o mouse descansa no ícone.", set: { "/dock/previews": true, "/dock/preview_ms": 800 }, say: "Sem pressa." },
-    { t: "Não", d: "Só o nome do app.", set: { "/dock/previews": false }, say: "Só o nome, então." }] },
-  { q: "Instalar o Rusty Files?", hi: "Última! E esta eu recomendo.", a: [
-    { t: "Sim, instalar (recomendado)", d: "Um explorador de arquivos bem mais rápido, feito em Rust. O Omega e o Windows funcionam melhor com ele.", add: ["rustyfiles"], say: "Ótima escolha, você vai sentir a diferença!" },
-    { t: "Não, fico com o Explorador do Windows", d: "O Explorador continua funcionando normalmente. Dá para instalar o Rusty Files depois.", drop: ["rustyfiles"], say: "Tudo bem, fica para depois." }] },
+/* =====================================================================================================================
+   Do seu jeito: the dock's and the Omega's settings, with a live preview of the dock that follows every change.
+   Every value is a panel setting (~/.omega/settings.json); the installer only writes the keys it knows (QUIZ_KEYS).
+   ===================================================================================================================== */
+const P = {
+  "/dock/magnify": 26, "/dock/autohide": true, "/dock/previews": true, "/dock/preview_ms": 550, "/dock/badges": true, "/dock/pendencias": true,
+  "/dock/win_start": true, "/dock/show_media": true, "/dock/show_brightness": true, "/dock/show_drives": true, "/dock/show_capture": true,
+  "/dock/show_desktop": true, "/dock/show_batteries": true, "/dock/show_claude": true, "/notify/low_battery": true,
+  "/games/perf_mode": true, "/dock/omega_pill": true, "/turbo/enabled": false,   // the Turbo is experimental: off unless chosen
+};
+// the preview's items: what each shows, and the setting that hides it
+const PITEMS = [
+  { k: "start", tip: "Iniciar", bg: "transparent", html: "<svg width=16 height=16 viewBox='0 0 16 16'><path fill='#3884FC' d='M1 1h6.5v6.5H1zM8.5 1H15v6.5H8.5zM1 8.5h6.5V15H1zM8.5 8.5H15V15H8.5z'/></svg>" },
+  { k: "app", tip: "Navegador", bg: "#ff1b2d", txt: "O", run: true, dot: "blue", thumb: true },
+  { k: "app", tip: "Arquivos", bg: "#f5b335", txt: "▬", run: true, thumb: true },
+  { k: "app", tip: "Música", bg: "#1ed760", txt: "♪", run: true, thumb: true },
+  { k: "app", tip: "Mensagens", bg: "#25d366", txt: "✆", run: true, dot: "amber", badge: "3", thumb: true },
+  { k: "sep" },
+  { k: "media", set: "/dock/show_media", tip: "Tocando agora", bg: "linear-gradient(135deg,#f6a,#a6f)", txt: "♫" },
+  { k: "sep" },
+  { k: "claude", set: "/dock/show_claude", tip: "O Claude trabalhando" },
+  { k: "sys", set: "/dock/show_batteries", tip: "Bateria do fone: 94%", svg: "<circle cx='8' cy='8' r='6' stroke='rgba(255,255,255,.2)'/><path d='M8 2a6 6 0 1 1-5.6 3.8' stroke='#ff9f0a'/><path d='M6 9.5v-2a2 2 0 0 1 4 0v2' stroke='#fff'/>" },
+  { k: "sys", tip: "Wi-Fi", svg: "<path d='M2.5 6.5a8 8 0 0 1 11 0M4.6 8.7a5 5 0 0 1 6.8 0M6.8 10.9a2 2 0 0 1 2.4 0'/><circle cx='8' cy='12.6' r='.6' fill='#fff'/>" },
+  { k: "sys", tip: "Som: 72%", svg: "<path d='M3 6.5h2L8 4v8L5 9.5H3z'/><path d='M10.5 6a3 3 0 0 1 0 4M12.3 4.5a5 5 0 0 1 0 7'/>" },
+  { k: "sys", set: "/dock/show_brightness", tip: "Brilho", svg: "<circle cx='8' cy='8' r='2.6'/><path d='M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M3.6 12.4l1-1M11.4 4.6l1-1'/>" },
+  { k: "sys", set: "/dock/show_drives", tip: "Pen drive", svg: "<rect x='5' y='6' width='6' height='8' rx='1.5'/><path d='M6.5 6V2.5h3V6'/>" },
+  { k: "sys", set: "/dock/show_capture", tip: "Captura de tela", svg: "<path d='M2.5 5.5v-2a1 1 0 0 1 1-1h2M10.5 2.5h2a1 1 0 0 1 1 1v2M13.5 10.5v2a1 1 0 0 1-1 1h-2M5.5 13.5h-2a1 1 0 0 1-1-1v-2'/>" },
+  { k: "sys", tip: "Em segundo plano", svg: "<path d='M4.5 6.5 8 10l3.5-3.5'/>" },
+  { k: "clock", tip: "Relógio" },
+  { k: "app", tip: "Lixeira", bg: "rgba(255,255,255,.14)", txt: "🗑" },
+  { k: "desk", set: "/dock/show_desktop", tip: "Área de trabalho" },
 ];
-const answers = [];   // index of the option picked per question (undefined: skipped)
-let qi = 0;
-function renderQuiz() {
-  const Q = QUIZ[qi];
-  $("q-count").textContent = `Pergunta ${qi + 1} de ${QUIZ.length}`;
-  $("q-title").textContent = Q.q;
-  say(Q.hi);
-  $("q-opts").replaceChildren(...Q.a.map((o, i) => {
-    const b = document.createElement("button");
-    b.className = "comp"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", answers[qi] === i);
-    b.innerHTML = "<span class=\"box\"></span><b></b><small></small>";
-    b.querySelector("b").textContent = o.t; b.querySelector("small").textContent = o.d;
-    b.addEventListener("mouseenter", () => { mouseLook = i % 2 ? 1 : -1; });
-    b.addEventListener("click", () => {
-      answers[qi] = i;
-      [...$("q-opts").children].forEach((c, j) => c.setAttribute("aria-checked", j === i));
-      setScene("happy"); say(o.say);
-      setTimeout(() => { if (qi < QUIZ.length - 1) { qi++; renderQuiz(); } else toChoose(); }, 900);
-    });
-    return b;
-  }));
-  if (qi === 0) setTimeout(() => $("q-opts").firstChild && $("q-opts").firstChild.focus(), 50);
-}
-/* the answers as panel settings, and the components they bring or leave out (only where the PC can have them) */
-function quizPrefs() {
-  const prefs = {};
-  answers.forEach((i, q) => { if (i !== undefined) Object.assign(prefs, QUIZ[q].a[i].set); });
-  return prefs;
-}
-function applyQuiz() {
-  answers.forEach((i, q) => {
-    if (i === undefined) return;
-    const o = QUIZ[q].a[i];
-    (o.add || []).forEach((id) => { if (INFO.components.some((c) => c.id === id && c.available)) chosen.add(id); });
-    (o.drop || []).forEach((id) => chosen.delete(id));
+const BASE = 30;   // px of an app icon at rest
+let pEls = [], tipTimer = null, thumbTimer = null;
+function buildPreview() {
+  pEls = PITEMS.map((it) => {
+    const e = document.createElement("div");
+    e.className = "pi" + (it.k === "sep" ? " sep" : it.k === "sys" ? " sys" : it.k === "claude" ? " claude" : "");
+    if (it.k === "clock") { e.style.cssText = "width:38px;background:none;font:600 10px/1.2 var(--sans);color:#fff;margin-bottom:4px;height:26px;text-align:center"; e.innerHTML = "16:42<br><span style='opacity:.6;font-weight:500'>17/12</span>"; }
+    else if (it.k === "desk") { e.style.cssText = "width:3px;height:22px;border-radius:2px;background:rgba(255,255,255,.35);margin:0 2px 4px"; }
+    else if (it.k === "claude") e.textContent = "Executando";
+    else if (it.k === "sys") { e.style.background = "none"; e.innerHTML = `<svg width='17' height='17' viewBox='0 0 16 16' fill='none' stroke='#fff' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'>${it.svg}</svg>`; }
+    else if (it.k !== "sep") { e.style.background = it.bg; e.innerHTML = it.html || it.txt || ""; }
+    if (it.run) e.insertAdjacentHTML("beforeend", "<span class='run'></span>");
+    if (it.dot) e.insertAdjacentHTML("beforeend", `<span class='dot ${it.dot === "amber" ? "amber" : ""}'></span>`);
+    if (it.badge) e.insertAdjacentHTML("beforeend", `<span class='badge'>${it.badge}</span>`);
+    e.dataset.base = e.style.width ? parseFloat(e.style.width) : it.k === "sys" ? 22 : it.k === "claude" ? 92 : it.k === "sep" ? 1 : BASE;
+    return e;
   });
+  $("pdock").replaceChildren(...pEls);
+  const pv = $("pv");
+  // the magnification as the dock does it: icons near the cursor grow, smoothly falling off with distance
+  pv.addEventListener("mousemove", (ev) => {
+    const r = $("pdock").getBoundingClientRect(), near = ev.clientY > r.top - 30;
+    const m = P["/dock/magnify"] / 100;
+    let hit = null;
+    pEls.forEach((e, i) => {
+      const it = PITEMS[i];
+      if (!["app", "start", "media"].includes(it.k) || e.classList.contains("gone")) return;
+      const b = e.getBoundingClientRect(), d = Math.abs(ev.clientX - (b.left + b.width / 2));
+      const k = near ? 1 + m * 1.6 * Math.exp(-(d * d) / (2 * 34 * 34)) : 1;
+      e.style.width = e.style.height = `${BASE * k}px`;
+      if (near && d < b.width / 2) hit = { e, it };
+    });
+    pEls.forEach((e, i) => { const it = PITEMS[i]; if (["sys", "claude", "clock"].includes(it.k) && !e.classList.contains("gone")) { const b = e.getBoundingClientRect(); if (near && Math.abs(ev.clientX - (b.left + b.width / 2)) < b.width / 2) hit = { e, it }; } });
+    hover(hit);
+  });
+  pv.addEventListener("mouseleave", () => { pEls.forEach((e, i) => { if (["app", "start", "media"].includes(PITEMS[i].k)) e.style.width = e.style.height = `${BASE}px`; }); hover(null); });
 }
-function toChoose() {
-  applyQuiz();
-  renderComps(); show("choose", 2); setScene("happy");
-  say(answers.length ? "Pelas suas respostas, separei isto. Mude o que quiser." : "Escolha o que você quer. Eu recomendo tudo, claro.");
-  $("next").textContent = "Instalar"; $("next").disabled = chosen.size === 0; $("back").hidden = false; $("back").textContent = "Voltar";
-  $("note").textContent = "Tudo é opcional: desmarque o que não quiser. Windhawk, Nilesoft Shell e Rusty Files vêm das fontes oficiais, com as licenças deles.";
+let hovered = null;
+function hover(h) {
+  if ((h && h.e) === (hovered && hovered.e)) return;
+  hovered = h;
+  clearTimeout(thumbTimer);
+  const tip = $("ptip"), th = $("pthumb");
+  th.classList.remove("on");
+  if (!h) { tip.classList.remove("on"); return; }
+  const pr = $("pv").getBoundingClientRect(), b = h.e.getBoundingClientRect(), x = b.left + b.width / 2 - pr.left;
+  tip.textContent = h.it.tip; tip.style.left = th.style.left = `${x}px`; tip.classList.add("on");
+  // window previews after the chosen delay (they replace the label, as in the dock)
+  if (h.it.thumb && P["/dock/previews"]) thumbTimer = setTimeout(() => { tip.classList.remove("on"); th.classList.add("on"); }, P["/dock/preview_ms"]);
+}
+function applyPreview() {
+  pEls.forEach((e, i) => { const it = PITEMS[i]; if (it.set) e.classList.toggle("gone", !P[it.set]); });
+  $("pdock").classList.toggle("nobadge", !P["/dock/badges"]);
+  $("pdock").classList.toggle("noflag", !P["/dock/pendencias"]);
+  $("pv").classList.toggle("autohide", P["/dock/autohide"]);
+  $("pcap").textContent = P["/dock/autohide"] && $("pv").classList.contains("max") ? "Janela maximizada: encoste o mouse embaixo" : "Passe o mouse no dock";
 }
 
+/* the controls */
+function toggleRow(key, title, desc, line) {
+  const b = document.createElement("button");
+  b.className = "row"; b.setAttribute("role", "switch"); b.setAttribute("aria-checked", String(!!P[key]));
+  b.innerHTML = "<span class='t'><b></b><small></small></span><span class='sw'></span>";
+  b.querySelector("b").textContent = title; b.querySelector("small").textContent = desc;
+  b.addEventListener("click", () => {
+    P[key] = !P[key]; b.setAttribute("aria-checked", String(P[key]));
+    applyPreview(); setScene(P[key] ? "happy" : "aw"); if (line) say(line(P[key]));
+  });
+  return b;
+}
+function renderCustom() {
+  // magnification: a slider, the preview grows as you drag
+  const mag = document.createElement("div"); mag.className = "row wide";
+  mag.innerHTML = "<span class='t' style='flex:none;width:150px'><b>Lupa</b><small>Quanto os ícones crescem</small></span><input type='range' min='0' max='60' step='1' aria-label='Lupa'><span class='val'></span>";
+  const rng = mag.querySelector("input"), val = mag.querySelector(".val");
+  rng.value = P["/dock/magnify"]; val.textContent = P["/dock/magnify"] ? `${P["/dock/magnify"]}%` : "nada";
+  rng.addEventListener("input", () => { P["/dock/magnify"] = +rng.value; val.textContent = +rng.value ? `${rng.value}%` : "nada"; });
+  rng.addEventListener("change", () => { setScene("happy"); say(+rng.value > 40 ? "Uau, bem grandões!" : +rng.value === 0 ? "Quietinhos. Entendido." : "Na medida."); });
+  // what the dock shows: chips that take items in and out of the preview
+  const items = document.createElement("div"); items.className = "row wide";
+  items.innerHTML = "<span class='t' style='flex:none;width:150px'><b>No dock</b><small>Toque para tirar ou pôr</small></span><div class='chips'></div>";
+  const CH = [["/dock/show_media", "Música"], ["/dock/show_claude", "Claude"], ["/dock/show_batteries", "Baterias"], ["/dock/show_brightness", "Brilho"], ["/dock/show_drives", "Pen drives"], ["/dock/show_capture", "Captura"], ["/dock/show_desktop", "Área de trabalho"]];
+  items.querySelector(".chips").replaceChildren(...CH.map(([k, t]) => {
+    const c = document.createElement("button"); c.className = "chip"; c.textContent = t; c.setAttribute("aria-pressed", String(!!P[k]));
+    c.addEventListener("click", () => { P[k] = !P[k]; c.setAttribute("aria-pressed", String(P[k])); applyPreview(); setScene(P[k] ? "happy" : "aw"); say(P[k] ? `${t} no dock.` : `Sem ${t === "Claude" ? t : t.toLowerCase()}.`); });
+    return c;
+  }));
+  // window previews: off, quick, calm
+  const prev = document.createElement("div"); prev.className = "row wide";
+  prev.innerHTML = "<span class='t'><b>Prévias das janelas</b><small>Ao parar o mouse num app aberto (passe na prévia acima)</small></span><div class='seg'></div>";
+  const SEG = [["Não", false, 550], ["Rápidas", true, 300], ["Com calma", true, 800]];
+  const segEl = prev.querySelector(".seg");
+  const segOn = () => [...segEl.children].forEach((x, i) => x.classList.toggle("on", SEG[i][1] === P["/dock/previews"] && (!SEG[i][1] || SEG[i][2] === P["/dock/preview_ms"])));
+  segEl.replaceChildren(...SEG.map(([t, on, ms]) => { const x = document.createElement("button"); x.textContent = t; x.addEventListener("click", () => { P["/dock/previews"] = on; P["/dock/preview_ms"] = ms; segOn(); setScene("happy"); say(on ? (ms < 500 ? "Rapidinhas." : "Sem pressa.") : "Só o nome, então."); }); return x; }));
+  if (P["/dock/preview_ms"] !== 300 && P["/dock/preview_ms"] !== 800) P["/dock/preview_ms"] = 300;
+  segOn();
+  const auto = toggleRow("/dock/autohide", "Sai da frente", "Com uma janela maximizada, volta na borda de baixo", (on) => on ? "Ele some e volta na borda." : "Sempre à vista, então!");
+  auto.addEventListener("mouseenter", () => { $("pv").classList.add("max"); applyPreview(); });
+  auto.addEventListener("mouseleave", () => { $("pv").classList.remove("max"); applyPreview(); });
+  $("r-dock").replaceChildren(mag, items, prev, auto,
+    toggleRow("/dock/win_start", "Tecla Windows", "Abre o menu do Omega no deck", (on) => on ? "A tecla Windows abre o nosso Iniciar." : "A tecla fica com o Windows."),
+    toggleRow("/dock/pendencias", "Pendências", "Ponto azul em downloads, âmbar em avisos", (on) => on ? "Eu aviso quando algo estiver pendente." : "Sem pontinhos, então."),
+    toggleRow("/dock/badges", "Mensagens não lidas", "O número sobre o ícone do app", (on) => on ? "Conto as mensagens pra você." : "Sem contadores."),
+    toggleRow("/notify/low_battery", "Bateria baixa", "Aviso quando o fone ou o mouse estiver acabando", (on) => on ? "Fico de olho nas baterias." : "Tudo bem."));
+  // the Omega's side: only in the complete install
+  const full = mode === "full";
+  $("h-omega").hidden = !full; $("r-omega").hidden = !full;
+  if (full) $("r-omega").replaceChildren(
+    toggleRow("/games/perf_mode", "Windows leve nos jogos", "Animações do Windows desligadas enquanto você joga", (on) => on ? "Leve na hora do jogo!" : "Ok, nada muda nos jogos."),
+    toggleRow("/turbo/enabled", "Omega Turbo", "Quadros extras e menos atraso nos jogos (experimental)", (on) => on ? "Turbo ligado. Vrum!" : "Turbo fica desligado."),
+    toggleRow("/dock/omega_pill", "Modo Omega", "Um aviso discreto quando um jogo começa", (on) => on ? "Eu dou um oi quando o jogo abrir." : "Sem avisos no jogo."));
+  applyPreview();
+}
+function prefsOut() { return Object.fromEntries(Object.entries(P).filter(([k]) => mode === "full" || !["/games/perf_mode", "/turbo/enabled", "/dock/omega_pill"].includes(k))); }
+
+function toCustom() {
+  show("custom"); setScene("happy");
+  if (!pEls.length) buildPreview();
+  renderCustom();
+  say(mode === "deck" ? "Agora deixa a barra do seu jeito. Brinca na prévia!" : "Deixa tudo do seu jeito. Brinca na prévia!");
+  $("next").textContent = mode === "deck" ? "Instalar" : "Continuar"; $("next").disabled = false;
+  $("back").hidden = false; $("back").textContent = "Voltar";
+  $("note").textContent = "Tudo isso muda depois nos Ajustes do dock.";
+}
+function toChoose() {
+  // the choices made above bring or leave out their components
+  if (!P["/games/perf_mode"] && !P["/turbo/enabled"]) chosen.delete("console"); else if (INFO.components.some((c) => c.id === "console" && c.available)) chosen.add("console");
+  if (!P["/dock/show_claude"]) chosen.delete("claude");
+  renderComps(); show("choose"); setScene("happy");
+  say("Pelo que você escolheu, separei isto. Mude o que quiser.");
+  $("next").textContent = "Instalar"; $("next").disabled = chosen.size === 0; $("back").hidden = false; $("back").textContent = "Voltar";
+  $("note").textContent = "Tudo é opcional. Windhawk e Nilesoft Shell vêm das fontes oficiais, com as licenças deles.";
+}
 function renderComps() {
   $("comps").replaceChildren(...INFO.components.map((c, i) => {
     const b = document.createElement("button");
     b.className = "comp"; b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", chosen.has(c.id)); if (!c.available) b.disabled = true;
-    const rec = c.id === "rustyfiles";   // optional, but the Omega and Windows work better with it
-    b.innerHTML = `<span class="box"></span><b></b><small></small>${c.admin || !c.available || rec ? '<span class="tag"></span>' : ""}`;
+    b.innerHTML = `<span class="box"></span><b></b><small></small>${c.admin || !c.available ? '<span class="tag"></span>' : ""}`;
     b.querySelector("b").textContent = c.name; b.querySelector("small").textContent = c.desc;
-    if (b.querySelector(".tag")) b.querySelector(".tag").textContent = !c.available ? c.why : rec ? "opcional · recomendado" : "pede permissão do Windows";
+    if (b.querySelector(".tag")) b.querySelector(".tag").textContent = !c.available ? c.why : "pede permissão do Windows";
+    b.style.animation = `rise .45s ${i * 40}ms var(--soft) both`;
     b.addEventListener("mouseenter", () => { mouseLook = i % 2 ? 1 : -1; });
     b.addEventListener("click", () => {
       if (chosen.has(c.id)) { chosen.delete(c.id); setScene("aw"); say(`Tudo bem, fico sem ${c.name.toLowerCase()}.`); }
@@ -496,6 +708,7 @@ function renderComps() {
   }));
 }
 
+/* ---- installing */
 const LINES = {
   prep: "Separando as peças…",
   dock: "Montando o seu dock novo…",
@@ -504,64 +717,86 @@ const LINES = {
   uac: "Preciso da sua permissão: o Windows vai perguntar.",
   gpu: "Headset no lugar: a placa de vídeo é comigo.",
   console: "Modo Console pronto pra hora do jogo.",
-  rustyfiles: "Buscando o Rusty Files no GitHub…",
   visual: "Pintando o Windows com o azul do Omega…",
   hooks: "Despedindo o Claude do dock…",
   system: "Desmontando o dock e devolvendo a barra do Windows…",
   tools: "Guardando as ferramentas na caixa…",
   files: "Varrendo os últimos arquivos…",
 };
-// the uninstaller's steps borrow scenes; the admin steps show the permission scene while Windows asks
 const SCENE_OF = { hooks: "byeclaude", system: "pack", tools: "prep", files: "prep" };
 const ADMIN_STEPS = ["gpu", "console", "visual", "system"];
 const MIN_MS = 2300;   // every step gets its little scene, even when Windows is faster
 async function install() {
-  show("install", 3);
+  show("install");
   $("opts").hidden = true;
-  $("next").disabled = true; $("back").hidden = true; $("note").textContent = "Não feche esta janela.";
+  $("next").disabled = true; $("next").hidden = true; $("back").hidden = true; $("note").textContent = "Não feche esta janela.";
+  $("p-title").textContent = UNINSTALL() ? "Removendo o Omega" : mode === "deck" ? "Instalando o deck" : "Instalando o Omega";
+  $("big").classList.remove("done");
   if (UNINSTALL()) await api("/api/uninstall", { tools: opts.has("tools"), purge: opts.has("purge") });
-  else await api("/api/install", { components: [...chosen], prefs: quizPrefs() });
-  let cur = 0, since = performance.now(), lastScene = "";
-  const bar = $("bar"); bar.replaceChildren(...Array.from({ length: 24 }, () => document.createElement("i")));
+  else {
+    const comps = mode === "deck" ? ["dock", ...(P["/dock/show_claude"] && INFO.components.some((c) => c.id === "claude" && c.available) ? ["claude"] : [])] : [...chosen];
+    await api("/api/install", { mode, components: comps, prefs: prefsOut() });
+  }
+  let cur = 0, since = performance.now(), lastScene = "", built = 0;
+  const t0 = performance.now();
   const tick = async () => {
     const s = await api("/api/status");
     const steps = s.steps;
-    $("steps").replaceChildren(...steps.map((st, i) => {
-      const li = document.createElement("li");
-      const shownDone = i < cur;
-      li.className = shownDone ? (st.state === "error" ? "err" : "done") : i === cur ? "run" : "";
-      li.innerHTML = `<span class="st">${shownDone ? (st.state === "error" ? "✕" : "✓") : ""}</span><span></span>`;
-      li.lastChild.textContent = st.label;
-      return li;
-    }));
+    if (built !== steps.length) {
+      built = steps.length;
+      $("steps").replaceChildren(...steps.map((st, i) => {
+        const li = document.createElement("li"); li.style.animationDelay = `${i * 50}ms`;
+        li.innerHTML = "<span class='st'></span><span class='name'></span><span class='when'></span><span class='mini'><i></i></span>";
+        li.querySelector(".name").textContent = st.label;
+        return li;
+      }));
+    }
+    const lis = [...$("steps").children], now = performance.now();
+    steps.forEach((st, i) => {
+      const li = lis[i]; if (!li) return;
+      const shownDone = i < cur, cls = shownDone ? (st.state === "error" ? "err" : "done") : i === cur ? "run" : "";
+      if (li.className !== cls) {
+        li.className = cls;
+        li.querySelector(".st").textContent = shownDone ? (st.state === "error" ? "✕" : "✓") : "";
+        li.querySelector(".when").textContent = shownDone ? (st.state === "error" ? "não deu" : "pronto") : i === cur ? "agora" : "";
+        if (cls === "run") li.scrollIntoView({ block: "nearest", behavior: "smooth" });   // the current step stays in view
+      }
+      if (i === cur) li.querySelector(".mini i").style.width = `${Math.round(Math.min(1, (now - since) / MIN_MS) * (st.state === "running" ? 90 : 100))}%`;
+    });
     const step = steps[cur];
     if (step) {
       const name = ADMIN_STEPS.includes(step.id) && s.uac ? "uac" : SCENE_OF[step.id] || step.id;
       if (name !== lastScene) { lastScene = name; setScene(name); say(LINES[name === "uac" ? "uac" : step.id] || ""); }
-      if ((step.state === "done" || step.state === "error") && performance.now() - since > MIN_MS) { cur++; since = performance.now(); }
+      if ((step.state === "done" || step.state === "error") && now - since > MIN_MS) { cur++; since = now; }
     }
-    const frac = steps.length ? Math.min(1, (cur + (step ? Math.min(1, (performance.now() - since) / MIN_MS) * .9 : 0)) / steps.length) : 0;
-    [...bar.children].forEach((b, i) => b.classList.toggle("on", i < Math.round(frac * 24)));
-    if (cur >= steps.length && s.finished) return done(steps, s.log);
-    setTimeout(tick, 250);
+    // one continuous bar: the steps done, plus the current one's share as it goes (never more than 95% until it ends)
+    const part = step ? Math.min(.95, (now - since) / MIN_MS) : 0;
+    const frac = steps.length ? Math.min(1, (cur + part) / steps.length) : 0;
+    $("bigfill").style.width = `${(frac * 100).toFixed(1)}%`;
+    $("p-pct").textContent = `${Math.round(frac * 100)}%`;
+    if (cur >= steps.length && s.finished) { $("big").classList.add("done"); $("p-pct").textContent = "100%"; return setTimeout(() => done(steps, s.log), 450); }
+    setTimeout(tick, 120);
   };
   tick();
 }
 function done(steps, log) {
   const bad = steps.filter((x) => x.state === "error");
-  show("done", 4);
-  $("back").hidden = true; $("next").disabled = false;
+  show("done");
+  $("back").hidden = true; $("next").disabled = false; $("next").hidden = false;
+  // what was done, as a row of small cards
+  const sum = $("sum"); sum.replaceChildren(...steps.filter((x) => x.id !== "prep").map((x, i) => {
+    const c = document.createElement("span"); c.className = "pill" + (x.state === "error" ? " bad" : "");
+    c.style.animationDelay = `${200 + i * 70}ms`; c.textContent = (x.state === "error" ? "✕ " : "✓ ") + x.label; return c;
+  }));
   if (UNINSTALL()) {
     $("note").textContent = "Você pode fechar esta janela.";
     if (!bad.length) {
-      setScene("bye");
-      say("Foi bom enquanto durou. Até logo!");
+      setScene("bye"); say("Foi bom enquanto durou. Até logo!");
       $("done-title").textContent = "Omega-Win removido.";
       $("done-sub").textContent = "O Windows voltou ao que era antes. Se mudar de ideia, é só rodar o instalador de novo.";
       $("next").textContent = "Fechar"; $("next").onclick = quit;
     } else {
-      setScene("sad");
-      say(`Ops… ${bad.map((x) => x.label.toLowerCase()).join(" e ")} não saiu direito.`);
+      setScene("sad"); say(`Ops… ${bad.map((x) => x.label.toLowerCase()).join(" e ")} não saiu direito.`);
       $("done-title").textContent = "Quase lá.";
       $("done-sub").textContent = "Parte do Omega não foi removida. Veja o que aconteceu abaixo e tente de novo.";
       const l = $("log"); l.hidden = false; l.textContent = log || "Sem detalhes.";
@@ -572,8 +807,9 @@ function done(steps, log) {
   }
   if (!bad.length) {
     setScene("party");
-    say("Pronto! O Omega já está rodando. Dá uma olhada lá embaixo.");
-    $("next").textContent = "Abrir a personalização"; $("note").textContent = "Você pode fechar esta janela.";
+    say(mode === "deck" ? "Pronto! Seu deck já está aí embaixo." : "Pronto! O Omega já está rodando. Dá uma olhada lá embaixo.");
+    if (mode === "deck") { $("done-title").textContent = "Seu deck está pronto."; $("done-sub").textContent = "A barra-deck já está no lugar da barra de tarefas. A tecla Windows abre o Iniciar dela, e o Ω no rodapé abre os Ajustes."; }
+    $("next").textContent = "Abrir os Ajustes"; $("note").textContent = "Você pode fechar esta janela.";
     $("next").onclick = () => { api("/api/open", {}); };
     $("back").hidden = false; $("back").textContent = "Concluir"; $("back").onclick = quit;
   } else {
@@ -582,30 +818,23 @@ function done(steps, log) {
     $("done-title").textContent = "Quase lá.";
     $("done-sub").textContent = "O resto foi instalado. Veja o que aconteceu abaixo e tente de novo quando quiser.";
     const l = $("log"); l.hidden = false; l.textContent = log || "Sem detalhes.";
-    $("next").textContent = "Tentar de novo"; $("next").onclick = () => { chosen = new Set(bad.map((x) => x.id)); install(); };
+    $("next").textContent = "Tentar de novo"; $("next").onclick = () => { chosen = new Set(bad.map((x) => x.id)); mode = "full"; install(); };
     $("back").hidden = false; $("back").textContent = "Fechar"; $("back").onclick = quit;
   }
 }
 function quit() { api("/api/quit", {}).finally(() => window.close()); }
 
 $("next").addEventListener("click", function first() {
-  if (screen === "welcome" && UNINSTALL()) {
-    $("next").removeEventListener("click", first); install();
-  } else if (screen === "welcome") {
-    qi = 0; show("quiz", 1); setScene("happy"); renderQuiz();
-    $("next").textContent = "Pular perguntas"; $("back").hidden = false; $("back").textContent = "Voltar";
-    $("note").textContent = "Umas perguntinhas rápidas para deixar tudo do seu jeito. Dá para mudar depois no painel.";
-  } else if (screen === "quiz") {
-    toChoose();
-  } else if (screen === "choose") {
-    $("next").removeEventListener("click", first); install();
-  }
+  if (screen === "welcome" && UNINSTALL()) { $("next").removeEventListener("click", first); install(); }
+  else if (screen === "welcome") toCustom();
+  else if (screen === "custom" && mode === "deck") { $("next").removeEventListener("click", first); install(); }
+  else if (screen === "custom") toChoose();
+  else if (screen === "choose") { $("next").removeEventListener("click", first); install(); }
 });
 $("back").addEventListener("click", () => {
   if (screen === "welcome" && UNINSTALL()) { quit(); return; }
-  if (screen === "quiz" && qi > 0) { qi--; renderQuiz(); return; }
-  if (screen === "choose") { qi = QUIZ.length - 1; show("quiz", 1); renderQuiz(); $("next").textContent = "Pular perguntas"; $("next").disabled = false; return; }
-  if (screen === "quiz") { show("welcome", 0); setScene("idle"); say("Sem pressa. Quando quiser, é só continuar."); $("next").textContent = "Vamos lá"; $("back").hidden = true; $("note").textContent = "Leva menos de um minuto."; }
+  if (screen === "choose") { toCustom(); return; }
+  if (screen === "custom") { show("welcome"); setScene("idle"); say("Sem pressa. Quando quiser, é só continuar."); $("next").textContent = "Continuar"; $("back").hidden = true; $("note").textContent = "Leva menos de um minuto."; }
 });
 boot();
 </script>

@@ -40,6 +40,12 @@ fn trim(d: &[f64], c: &[f64], k: f64) -> Vec<usize> {
 /// Coarse: every 2.5 ms up to 150 ms, each lag fitted, trimmed and fitted again. Fine: every 0.25 ms around the best,
 /// on the pairs the best coarse lag kept (re-trimming at every lag would flatten the choice).
 pub fn fit(pairs: &[Pair], cum: impl Fn(i64) -> (f64, f64)) -> Option<Fit> {
+    // only pairs where something moved: the picture, or the mouse at any lag searched. Idle pairs say nothing, and with
+    // flicks between long rests they are most of them: their zero error made the trim's typical error zero, which threw
+    // out every pair where the camera did turn.
+    let mouse_moved = |p: &Pair| (0..=6).any(|i| { let l = i * 250_000; let (a, b) = (cum(p.a0 - l), cum(p.a1 - l)); (b.0 - a.0).abs() + (b.1 - a.1).abs() > 0.5 });
+    let pairs: Vec<Pair> = pairs.iter().filter(|p| p.dx.abs() + p.dy.abs() > 0.5 || mouse_moved(p)).copied().collect();
+    let pairs = &pairs[..];
     if pairs.len() < 30 { return None; }
     let (dx, dy): (Vec<f64>, Vec<f64>) = pairs.iter().map(|p| (p.dx as f64, p.dy as f64)).unzip();
     let all: Vec<usize> = (0..pairs.len()).collect();
@@ -86,6 +92,9 @@ pub fn check(pairs: &[Pair], cum: impl Fn(i64) -> (f64, f64), f: &Fit) -> Option
         ((p.dx as f64 - px).powi(2) + (p.dy as f64 - py).powi(2), (p.dx as f64).powi(2) + (p.dy as f64).powi(2), px * px + py * py)
     }).collect();
     if v.iter().map(|x| x.2).sum::<f64>() < 400.0 { return None; }   // under ~20 px of predicted movement in all
+    // only pairs where something moved: between flicks most are idle, and leaving out "the worst quarter" of all pairs
+    // then left out the flicks themselves, so one bad flick frame decided the whole check
+    v.retain(|x| x.1 > 0.25 || x.2 > 0.25);
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
     v.truncate((v.len() * 3 / 4).max(1));
     let (res, seen, said): (f64, f64, f64) = v.iter().fold((0.0, 0.0, 0.0), |a, x| (a.0 + x.0, a.1 + x.1, a.2 + x.2));
@@ -135,5 +144,15 @@ mod tests {
         let pairs: Vec<Pair> = arr.windows(2).map(|w| Pair { a0: w[0], a1: w[1], dx: (lcg(&mut s) - 0.5) * 40.0, dy: 0.0 }).collect();
         let f = fit(&pairs, |t| (yaw(t), 0.0)).unwrap();
         assert!(f.r < 0.6, "cursor game fit r {}", f.r);
+    }
+    #[test]
+    fn learns_from_flicks_between_long_rests() {
+        // a 60 ms flick every 450 ms, still in between: most pairs are idle
+        let flick = |t: i64| { let s = t as f64 / 1e7; let (k, u) = ((s / 0.45).floor(), (s % 0.45 / 0.06).min(1.0)); k * 900.0 + 900.0 * u * u * (3.0 - 2.0 * u) };
+        let (k, lag) = (-0.25f64, 41_000i64);
+        let arr: Vec<i64> = (0..1200).map(|i| 50_000_000 + i * 166_667 + lag).collect();
+        let pairs: Vec<Pair> = arr.windows(2).map(|w| Pair { a0: w[0], a1: w[1], dx: (k * (flick(w[1] - lag) - flick(w[0] - lag))) as f32, dy: 0.0 }).collect();
+        let f = fit(&pairs, |t| (flick(t), 0.0)).unwrap();
+        assert!((f.kx - k).abs() / k.abs() < 0.02 && (f.lag - lag).abs() <= 5_000 && f.r >= R_MIN, "{f:?}");
     }
 }

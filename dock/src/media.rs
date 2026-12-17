@@ -16,6 +16,11 @@ pub struct NowPlaying {
     pub title: String,
     pub artist: String,
     pub playing: bool,
+    /// the app playing it (its AUMID: "Spotify.exe", a browser's...)
+    pub app: String,
+    /// Spotify's own session (title, artist, playing), whichever session Windows calls current: a browser tab or a
+    /// game taking "current" must not hide it (the mascot's dance, clawd_dance.rs)
+    pub spotify: Option<(String, String, bool)>,
     /// the track's thumbnail as the app published it (any format WIC decodes); None until the app provides one
     pub art: Option<std::sync::Arc<Vec<u8>>>,
 }
@@ -49,7 +54,13 @@ impl Media {
             let mut hooked: Option<(GlobalSystemMediaTransportControlsSession, EventRegistrationToken, EventRegistrationToken)> = None;
             let mut last: Option<Option<NowPlaying>> = None;
             let _ = tx2.send(Cmd::Refresh);
-            while let Ok(cmd) = rx.recv() {
+            // every 2 s too: a session that isn't the current one sends us no events (Spotify behind a browser tab)
+            loop {
+                let cmd = match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+                    Ok(c) => c,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Cmd::Refresh,
+                    Err(_) => break,
+                };
                 let session = mgr.GetCurrentSession().ok();
                 // follow the current session: its track and playback events wake us
                 let same = matches!((&hooked, &session), (Some((h, ..)), Some(s)) if h == s);
@@ -69,6 +80,7 @@ impl Media {
                     let _ = s.TryTogglePlayPauseAsync().and_then(|op| op.get());
                 }
                 let mut now = session.as_ref().and_then(read);
+                if let Some(n) = now.as_mut() { n.spotify = spotify(&mgr); }
                 // the art: fetched only for a new track, or while the app has not published it yet
                 if let (Some(n), Some(s)) = (now.as_mut(), &session) {
                     let prev = last.as_ref().and_then(|l| l.as_ref()).filter(|l| l.title == n.title && l.artist == n.artist).and_then(|l| l.art.clone());
@@ -91,7 +103,16 @@ fn read(s: &GlobalSystemMediaTransportControlsSession) -> Option<NowPlaying> {
     let title = props.Title().ok()?.to_string();
     if title.is_empty() { return None; } // tray.js: no title, no media section
     let playing = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
-    Some(NowPlaying { title, artist: props.Artist().map(|a| a.to_string()).unwrap_or_default(), playing, art: None })
+    let app = s.SourceAppUserModelId().map(|a| a.to_string()).unwrap_or_default();
+    Some(NowPlaying { title, artist: props.Artist().map(|a| a.to_string()).unwrap_or_default(), playing, app, spotify: None, art: None })
+}
+
+/// Spotify's session among all of them: (title, artist, playing)
+fn spotify(mgr: &GlobalSystemMediaTransportControlsSessionManager) -> Option<(String, String, bool)> {
+    let all = mgr.GetSessions().ok()?;
+    let s = (0..all.Size().ok()?).filter_map(|i| all.GetAt(i).ok()).find(|s| s.SourceAppUserModelId().is_ok_and(|a| a.to_string().to_lowercase().contains("spotify")))?;
+    let n = read(&s)?;
+    Some((n.title, n.artist, n.playing))
 }
 
 /// the current track's thumbnail bytes (capped at 8 MB, as the agent did)

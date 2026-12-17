@@ -239,3 +239,36 @@ Duas casas: mediana · p95. "Antes" é a versão publicada, rodada no mesmo rote
   nos primeiros segundos).
 - **Sensibilidade com a GPU presa:** ficou 1,8% alta.
 - **Não feitos:** a profundidade aprendida (andar com paralaxe completa), HDR e VRR (passos 8 e 9 da revisão).
+
+## Turbo 2.1 (12/12/2026)
+- **Previsão do mouse ligada** (`--predict 1` é o padrão; `--predict 0` desliga). Prevê só o trecho entre desenhar e a
+  imagem aparecer (~5 ms). Duas travas evitam o tranco na parada de um arranco:
+  - usa a velocidade dos últimos 3 ms quando ela é menor que a dos últimos 8 ms (a mão freando);
+  - prevê zero quando o mouse fica 3 ms sem mandar nada.
+- **Arrancos sem mouse aprendido:** 16 blocos procuram ±12 px a um quarto do tamanho antes dos demais, então um arranco
+  de um quarto da tela entre dois quadros é achado.
+- **Ajuste do mouse só com pares em que algo se moveu.** Com arrancos e pausas longas, os pares parados zeravam o "erro
+  típico" do corte, e o corte jogava fora justamente os arrancos (sensibilidade aprendida 4× menor).
+- **Checagem ao vivo só com pares em movimento**, pelo mesmo motivo: nos arrancos a camada sumia 26% do tempo; agora
+  fica ativa 90–92%.
+- **Uma medição só vale com 60% dos blocos concordando** (era 40%: arrancos rápidos passavam com casamentos errados).
+- **Cenário novo de estresse com arrancos e paradas** (`OMEGA_SIM_FLICKS`). A bateria agora fica em `turbo/stress/`:
+  - `stress.ps1` guarda e restaura `settings.json` sozinho;
+  - `digest.py` compara as rodadas.
+
+| Medida (mediana · p95) | Turbo 2 | Turbo 2.1 |
+|---|---|---|
+| 30 q/s: câmera atrás do mouse | 5,5 · 8,0 ms | 0,2 · 1,2 ms |
+| 30 q/s: erro no centro | 10,7 · 22,1 px | 0,6 · 3,2 px |
+| 60 q/s: erro perto das bordas | 17,6 · 37,2 px | 2,4 · 12,9 px |
+| 144 q/s: erro perto das bordas | 13,1 · 33,8 px | 2,4 · 11,1 px |
+| GPU presa: erro no centro | 9,3 · 31,5 px | 4,5 · 20,5 px |
+| Arrancos a 60 q/s: erro no centro (sem → com previsão) | 10,5 · 36,1 px | 3,8 · 15,7 px |
+
+**Limites:**
+- **Mouse simulado.** A previsão num mouse real (sensores de 1000 Hz, mãos de verdade) ainda não foi testada.
+- **`Present` mais lento.** A mediana da chamada `Present` subiu de ~0,15 ms para ~1,3 ms em alguns cenários. Os quadros
+  continuaram saindo a tempo (240/s, nenhuma entrega atrasada a mais), mas a causa não foi investigada.
+- **Camada direto na tela não tentada.** Independent flip ou MPO tiraria mais ~4 ms, mas precisa de PresentMon para medir
+  e depende de driver.
+- **Pares de 50 ms no ajuste não testados.** O ruído entre rodadas (±1,5% na sensibilidade) é maior que o ganho esperado.

@@ -156,7 +156,29 @@ pub fn estimate(a: &Lum, b: &Lum, full_w: f32, prior: Option<(f32, f32)>, focal:
     let (a2, b2) = (a1.half(), b1.half());
     let lv = [(a, b), (&a1, &b1), (&a2, &b2)];
     if let Some(p) = prior { let e = fit_blocks(lv, full_w, p, focal, 2); if e.good() { return e; } }
-    fit_blocks(lv, full_w, prior.unwrap_or((0.0, 0.0)), focal, 6)
+    // wide: a fast flick moves the picture by a third of its width between two frames, more than each block can search
+    // (±6 at a quarter size). The most detailed block of each of 4×4 regions searches ±12 first; their median is the
+    // guess the blocks then search around (±3). Only here, without a trusted mouse: on a repeated pattern the median
+    // can lock onto the wrong repeat, which the mouse's guess avoids.
+    let g = probe(&a2, &b2, full_w / a2.w as f32);
+    let e = fit_blocks(lv, full_w, g, focal, 3);
+    if e.good() { e } else { fit_blocks(lv, full_w, prior.unwrap_or((0.0, 0.0)), focal, 6) }
+}
+/// the picture's movement at the quarter size from 16 detailed blocks searched ±12 (full-size px: `to_full` per quarter px)
+fn probe(a2: &Lum, b2: &Lum, to_full: f32) -> (f32, f32) {
+    let n = 6isize;
+    let (cols, rows) = ((a2.w as isize - n) / 2, (a2.h as isize - n) / 2);
+    let mut found: Vec<(isize, isize)> = vec![];
+    for ry in 0..4 { for rx in 0..4 {
+        // the most varied 6×6 patch in this region (every 2 px)
+        let best = (0..rows).flat_map(|j| (0..cols).map(move |i| (2 * i, 2 * j)))
+            .filter(|&(x, y)| x * 4 / (a2.w as isize - n).max(1) == rx && y * 4 / (a2.h as isize - n).max(1) == ry)
+            .max_by(|&(x, y), &(u, v)| var(a2, x, y, n).total_cmp(&var(a2, u, v, n)));
+        if let Some((x, y)) = best { if var(a2, x, y, n) >= 6.0 { found.push(search(a2, b2, x, y, n, (0, 0), 12).0); } }
+    } }
+    if found.is_empty() { return (0.0, 0.0); }
+    let mid = |mut v: Vec<isize>| { v.sort(); v[v.len() / 2] as f32 };
+    (mid(found.iter().map(|d| d.0).collect()) * to_full, mid(found.iter().map(|d| d.1).collect()) * to_full)
 }
 fn fit_blocks([(a, b), (a1, b1), (a2, b2)]: [(&Lum, &Lum); 3], full_w: f32, prior: (f32, f32), focal: f32, r2: isize) -> Est {
     let scale = full_w / a.w as f32;
@@ -251,8 +273,9 @@ fn fit_blocks([(a, b), (a1, b1), (a2, b2)]: [(&Lum, &Lum); 3], full_w: f32, prio
 }
 
 impl Est {
-    /// the turn is trusted: enough blocks agree on it
-    pub fn good(&self) -> bool { self.inliers >= 8 && self.inliers * 10 >= self.valid * 4 }
+    /// the turn is trusted: most blocks agree on it (at 40% a fast flick's wrong matches got through, a few times a
+    /// second, and threw the live check off)
+    pub fn good(&self) -> bool { self.inliers >= 8 && self.inliers * 10 >= self.valid * 6 }
     /// per block, 0..1: stayed on screen while the world around moved by more than a few px (interface, a menu panel)
     pub fn locked(&self, scale: f32) -> Vec<f32> {
         let world = self.a.hypot(self.b);
@@ -368,6 +391,18 @@ mod tests {
             }
         }
         assert!(worst < 0.4, "worst {worst} px");
+    }
+
+    #[test]
+    fn a_flick_is_found_without_the_mouse() {
+        // a quarter of the picture between two frames, before the mouse is learnt
+        let (tex, tw) = texture();
+        let (w, h, f) = (160usize, 90usize, 80.0f32);
+        let a = scene(w, h, f, 0.0, 0.0, &tex, tw);
+        let b = scene(w, h, f, 0.45, 0.0, &tex, tw);
+        let e = estimate(&a, &b, 960.0, None, f * 6.0);
+        let truth = -f * 0.45 * 6.0;
+        assert!(e.good() && (e.a / truth - 1.0).abs() < 0.03, "a {} vs {truth} ({} of {})", e.a, e.inliers, e.valid);
     }
 
     #[test]

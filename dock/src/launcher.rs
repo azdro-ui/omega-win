@@ -25,6 +25,45 @@ const GLIDE: (f32, f32) = (0.42, 0.84); // a cell moving to its new place (searc
 const SCROLLING: (f32, f32) = (0.34, 1.0);
 const SEL_GLIDE: (f32, f32) = (0.26, 0.82); // the highlight following the cursor / the arrow keys
 
+fn pins_file() -> std::path::PathBuf { std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(r".omega\start-pins.txt") }
+/// the apps pinned to the top of the panel ("Fixados"), in order: one parsing name per line
+pub(super) fn load_pins() -> Vec<String> { std::fs::read_to_string(pins_file()).map(|t| t.lines().filter(|l| !l.trim().is_empty()).map(str::to_owned).collect()).unwrap_or_default() }
+fn save_pins(p: &[String]) { let _ = std::fs::write(pins_file(), p.join("\n")); }
+
+/// Windows' recently opened files (its Recent folder's shortcuts, newest first): (name, the shortcut's path). Only
+/// files: a shortcut whose name has no extension is a folder.
+pub(super) fn recent_files(n: usize) -> Vec<(String, String)> {
+    let dir = std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join(r"Microsoft\Windows\Recent");
+    let mut v: Vec<(std::time::SystemTime, String, String)> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let stem = name.strip_suffix(".lnk")?.to_owned();
+        let ext = std::path::Path::new(&stem).extension()?.to_string_lossy().to_lowercase();
+        (ext.len() <= 5 && !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric())).then_some(())?; // "187. Polo" is a folder
+        Some((e.metadata().ok()?.modified().ok()?, stem, e.path().to_string_lossy().into_owned()))
+    }).collect();
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.into_iter().take(n).map(|(_, n, p)| (n, p)).collect()
+}
+
+/// Windows Settings pages found by name in the search, like Start's: (name, ms-settings URI, more words)
+const SETTINGS: &[(&str, &str, &str)] = &[
+    ("Wi-Fi", "ms-settings:network-wifi", "rede internet sem fio wireless"), ("Bluetooth e dispositivos", "ms-settings:bluetooth", "fone mouse teclado parear"),
+    ("Som", "ms-settings:sound", "audio volume alto-falante microfone saida"), ("Tela", "ms-settings:display", "monitor resolucao brilho escala hdr"),
+    ("Windows Update", "ms-settings:windowsupdate", "atualizar atualizacao update"), ("Aplicativos instalados", "ms-settings:appsfeatures", "apps desinstalar programas remover"),
+    ("Aplicativos padrão", "ms-settings:defaultapps", "padrao navegador abrir com"), ("Inicialização", "ms-settings:startupapps", "iniciar com o windows startup"),
+    ("Contas", "ms-settings:accounts", "conta usuario perfil senha"), ("Opções de entrada", "ms-settings:signinoptions", "senha pin hello biometria"),
+    ("Privacidade e segurança", "ms-settings:privacy", "permissoes camera localizacao"), ("Segurança do Windows", "windowsdefender:", "antivirus defender firewall virus"),
+    ("Energia e bateria", "ms-settings:powersleep", "energia bateria suspender desligar tela modo"), ("Armazenamento", "ms-settings:storagesense", "disco espaco limpeza"),
+    ("Personalização", "ms-settings:personalization", "tema cores aparencia"), ("Tela de fundo", "ms-settings:personalization-background", "papel de parede wallpaper fundo"),
+    ("Cores", "ms-settings:colors", "modo escuro claro dark tema cor de destaque"), ("Notificações", "ms-settings:notifications", "avisos alertas nao perturbe"),
+    ("Data e hora", "ms-settings:dateandtime", "relogio fuso horario"), ("Idioma e região", "ms-settings:regionlanguage", "idioma lingua teclado regiao"),
+    ("Teclado", "ms-settings:keyboard", "digitacao layout"), ("Mouse", "ms-settings:mousetouchpad", "ponteiro cursor sensibilidade touchpad"),
+    ("Impressoras e scanners", "ms-settings:printers", "impressora imprimir scanner"), ("Rede e internet", "ms-settings:network", "ethernet cabo ip proxy"),
+    ("VPN", "ms-settings:network-vpn", "vpn"), ("Jogos", "ms-settings:gaming-gamemode", "modo de jogo game bar xbox"),
+    ("Acessibilidade", "ms-settings:easeofaccess", "lupa narrador contraste legendas"), ("Sobre o PC", "ms-settings:about", "sistema especificacoes nome do computador"),
+    ("Área de transferência", "ms-settings:clipboard", "copiar colar historico"), ("Multitarefas", "ms-settings:multitasking", "ajustar janelas snap alt tab"),
+];
+
 fn uses_file() -> std::path::PathBuf { std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(r".omega\start-usage.txt") }
 /// how often each app was opened from the panel ("count\tparsing name" per line)
 pub(super) fn load_uses() -> HashMap<String, u32> {
@@ -61,7 +100,7 @@ struct Cell { vis: ContainerVisual, tile: SpriteVisual, icon: SpriteVisual, x: S
 struct Place { key: String, head: bool, val: String, x: f32, y: f32 }
 
 #[derive(Clone, Copy)]
-enum Foot { Settings, Files, Power, Omega }
+enum Foot { Settings, Files, Power, Omega, User }
 
 pub(super) struct Launcher {
     /// 0 = the dock, 1 = the panel (overshoots once)
@@ -103,7 +142,7 @@ impl Launcher {
     }
 }
 
-fn smooth(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+pub(super) fn smooth(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 
 impl Dock {
     pub(super) fn toggle_launcher(&mut self) {
@@ -116,6 +155,8 @@ impl Dock {
             lc.t.tune(OPEN);
             lc.t.set(1.0, false);
         } else {
+            // the pendências stretch is the same glass, lower: the Start panel takes it from there, no drop to the pill
+            let seed = self.panel.as_ref().filter(|p| p.kind.stretch()).map(|p| (p.t.x * p.rect.3 / (LH * self.s), p.t.v * p.rect.3 / (LH * self.s)));
             self.close_panel_now();
             self.hide_tip();
             self.send("preview -");
@@ -124,9 +165,13 @@ impl Dock {
                 Err(e) => { log(&format!("start panel: {e}")); return; }
             }
             self.send("apps"); // apps installed since the last look glide in when the list comes back
+            self.recent = recent_files(8);
             self.launcher_layout(true);
             self.set_search();
-            if let Some(lc) = &mut self.launcher { lc.t.set(1.0, false); }
+            if let Some(lc) = &mut self.launcher {
+                if let Some((x, v)) = seed { lc.t.x = x; lc.t.v = v; }
+                lc.t.set(1.0, false);
+            }
             // its starting state (closed: clipped to the dock's row, content transparent) before the compositor shows
             // anything: else the first frame flashed the whole panel's content above the dock (2026-12-11)
             let _ = self.draw();
@@ -222,6 +267,12 @@ impl Dock {
         label.SetSize(v2(nw as f32, 20.0 * s))?;
         add(&body, &label, (PAD + 42.0) * s, fy + 18.0 * s)?;
         let mut foot = Vec::new();
+        // the user: its account menu (like Start's)
+        let uh = c.CreateSpriteVisual()?;
+        solid(&c, &uh, HOVER, 230.0 * s, 40.0 * s, 12.0 * s)?;
+        uh.SetOpacity(0.0)?;
+        add(&body, &uh, (PAD - 6.0) * s, fy + 8.0 * s)?;
+        foot.push((((PAD - 6.0) * s, fy + 8.0 * s, 230.0 * s, 40.0 * s), Foot::User, uh));
         for (i, (icon, what)) in [("power", Foot::Power), ("folder", Foot::Files), ("gear", Foot::Settings), ("omega", Foot::Omega)].into_iter().enumerate() {
             let (bx, by, b) = (w - PAD * s - 36.0 * s * (i + 1) as f32 - 6.0 * s * i as f32, fy + 10.0 * s, 36.0 * s);
             let hover = c.CreateSpriteVisual()?;
@@ -259,7 +310,7 @@ impl Dock {
         let (s, c) = (self.s, self.c.clone());
         let Some(lc) = &self.launcher else { return };
         let tw = lc.rect.2 - (2.0 * PAD + 42.0 + 16.0) * s;
-        let (text, color) = if lc.query.is_empty() { ("Pesquisar apps", gfx::TEXT3) } else { (lc.query.as_str(), TEXT) };
+        let (text, color) = if lc.query.is_empty() { ("Pesquisar apps, configurações e arquivos", gfx::TEXT3) } else { (lc.query.as_str(), TEXT) };
         let Ok(b) = self.gfx.text_brush(&c, tw.ceil() as u32, (22.0 * s).ceil() as u32, s, -1, &[Line { text, size: 15.0, bold: false, color, top: 1.5 }]) else { return };
         let _ = lc.text.SetBrush(&b);
         let _ = lc.text.SetSize(v2(tw.ceil(), 22.0 * s));
@@ -275,6 +326,15 @@ impl Dock {
         let uses = |id: &str| self.uses.get(id).copied().unwrap_or(0);
         let mut rows = Vec::new();
         if q.is_empty() {
+            let pins: Vec<&String> = self.start_pins.iter().filter(|id| self.all_apps.iter().any(|(_, a)| a == *id)).collect();
+            if !pins.is_empty() {
+                rows.push(("h|pin".into(), true, "Fixados".into()));
+                rows.extend(pins.into_iter().map(|id| (format!("p|{id}"), false, id.clone())));
+            }
+            if !self.recent.is_empty() {
+                rows.push(("h|rec".into(), true, "Recomendados".into()));
+                rows.extend(self.recent.iter().take(lc.cols).map(|(_, path)| (format!("r|{path}"), false, format!("file:{path}"))));
+            }
             let mut sug: Vec<&(String, String)> = self.all_apps.iter().filter(|(_, id)| uses(id) > 0).collect();
             sug.sort_by_key(|(_, id)| std::cmp::Reverse(uses(id)));
             if !sug.is_empty() {
@@ -289,6 +349,20 @@ impl Dock {
             // the same key as in "All apps": a result glides there from where it was
             rows.push(("h|all".into(), true, if hits.is_empty() { "Nenhum app encontrado".into() } else { "Resultados".into() }));
             rows.extend(hits.into_iter().map(|(_, _, id)| (format!("a|{id}"), false, id.clone())));
+            // like Start: Windows Settings pages, then files and the web
+            // a Settings page only when one of its words starts with what was typed (the apps' forgiving match found
+            // "som" in Bluetooth and Storage)
+            let fq = fold(q);
+            let word = |t: &str| fold(t).split(|c: char| !c.is_alphanumeric()).any(|w| !w.is_empty() && w.starts_with(&fq));
+            let mut set: Vec<(u32, &(&str, &str, &str))> = SETTINGS.iter().filter_map(|e| if word(e.0) { Some((2, e)) } else if word(e.2) { Some((1, e)) } else { None }).collect();
+            set.sort_by(|a, b| b.0.cmp(&a.0));
+            if !set.is_empty() {
+                rows.push(("h|set".into(), true, "Configurações".into()));
+                rows.extend(set.into_iter().take(lc.cols).map(|(_, e)| (format!("c|{}", e.1), false, format!("set:{}|{}", e.1, e.0))));
+            }
+            rows.push(("h|more".into(), true, "Mais".into()));
+            rows.push((format!("f|{q}"), false, format!("find:{q}")));
+            rows.push((format!("w|{q}"), false, format!("web:{q}")));
         }
         rows
     }
@@ -357,7 +431,10 @@ impl Dock {
             let base = if fresh { lc.opened + Duration::from_millis(80) } else { now };
             cell.due = base + Duration::from_millis((row * 38.0 + col * 16.0) as u64);
             if let Ok(ch) = lc.grid.Children() { let _ = ch.InsertAtTop(&cell.vis); }
-            if !p.head && !self.app_icons.contains_key(&format!("@{}", p.val)) && lc.asked.insert(p.val.clone()) { self.send(&format!("appicon {}", p.val)); }
+            if !p.head && !self.app_icons.contains_key(&format!("@{}", p.val)) && lc.asked.insert(p.val.clone()) {
+                if let Some(path) = p.val.strip_prefix("file:") { self.send(&format!("fileicon {path}")); }
+                else if !["set:", "find:", "web:"].iter().any(|k| p.val.starts_with(k)) { self.send(&format!("appicon {}", p.val)); }
+            }
             lc.cells.insert(p.key.clone(), cell);
         }
         self.launcher = Some(lc);
@@ -376,13 +453,22 @@ impl Dock {
             label.SetOffset(v3(6.0 * s, 9.0 * s))?;
         } else {
             let cw = lc.cell_w;
-            let name = self.all_apps.iter().find(|(_, id)| *id == p.val).map(|(n, _)| n.clone()).unwrap_or_default();
+            let name = self.cell_name(&p.val);
             vis.SetSize(v2(cw, CELL_H * s))?;
             vis.SetCenterPoint(Vector3 { X: cw / 2.0, Y: (12.0 + ICON / 2.0) * s, Z: 0.0 })?;
             let (ix, iy, isz) = (((cw - ICON * s) / 2.0).round(), (12.0 * s).round(), ICON * s);
             icon.SetSize(v2(isz, isz))?;
             icon.SetOffset(v3(ix, iy))?;
-            match self.app_icons.get(&format!("@{}", p.val)) {
+            let glyph = if p.val.starts_with("set:") { Some("gear") } else if p.val.starts_with("find:") || p.val.starts_with("web:") { Some("search") } else { None };
+            if let Some(g) = glyph {
+                // Settings, files and web: the mark on the same soft tile as a letter
+                solid(&c, &tile, Rgba(255, 255, 255, 0.1), isz, isz, 14.0 * s)?;
+                tile.SetOffset(v3(ix, iy))?;
+                let gs = 24.0 * s;
+                if let Some(b) = self.svg(g, 24.0, if p.val.starts_with("web:") { BLUE } else { TEXT }) { icon.SetBrush(&b)?; }
+                icon.SetSize(v2(gs, gs))?;
+                icon.SetOffset(v3(ix + (isz - gs) / 2.0, iy + (isz - gs) / 2.0))?;
+            } else { match self.app_icons.get(&format!("@{}", p.val)) {
                 Some(b) => icon.SetBrush(b)?,
                 None => {
                     // until its icon comes: the first letter on a soft tile (the dock's own placeholder)
@@ -391,7 +477,7 @@ impl Dock {
                     let letter: String = name.chars().take(1).collect::<String>().to_uppercase();
                     icon.SetBrush(&self.gfx.text_brush(&c, isz.ceil() as u32, isz.ceil() as u32, s, 0, &[Line { text: &letter, size: 21.0, bold: true, color: TEXT, top: 12.0 }])?)?;
                 }
-            }
+            } }
             let lw = (cw - 10.0 * s).ceil();
             label.SetBrush(&self.gfx.text_brush(&c, lw as u32, (18.0 * s).ceil() as u32, s, 0, &[Line { text: &name, size: 12.0, bold: false, color: TEXT, top: 1.0 }])?)?;
             label.SetSize(v2(lw, 18.0 * s))?;
@@ -405,7 +491,7 @@ impl Dock {
     pub(super) fn launcher_icon(&mut self, key: &str) {
         let (Some(lc), Some(b)) = (&self.launcher, self.app_icons.get(key)) else { return };
         let id = &key[1..];
-        for k in [format!("a|{id}"), format!("s|{id}")] {
+        for k in lc.places.iter().filter(|p| p.val == id).map(|p| p.key.clone()).collect::<Vec<_>>() {
             let Some(cell) = lc.cells.get(&k) else { continue };
             let _ = cell.tile.SetSize(v2(0.0, 0.0));
             let _ = cell.icon.SetBrush(b);
@@ -534,7 +620,23 @@ impl Dock {
                 // the gear: Windows' own settings, in the deck; the Omega mark: the Omega's (ajustes.rs)
                 Foot::Settings => self.ajustes_open(super::ajustes::Sec::WRoot),
                 Foot::Omega => self.ajustes_open(super::ajustes::Sec::Root),
-                Foot::Files => { self.send("files"); self.close_launcher(); }
+                // Start's folders beside power: Explorer and the user's own folders
+                Foot::Files => {
+                    let items = [(1, "Explorador de Arquivos".to_owned(), false), (0, String::new(), false), (2, "Documentos".into(), false), (3, "Downloads".into(), false),
+                        (4, "Imagens".into(), false), (5, "Músicas".into(), false), (6, "Vídeos".into(), false), (0, String::new(), false), (7, "Este Computador".into(), false)];
+                    let to = match self.popup(&items) { 1 => "explorer.exe", 2 => "shell:Personal", 3 => "shell:Downloads", 4 => "shell:My Pictures", 5 => "shell:My Music", 6 => "shell:My Video", 7 => "shell:MyComputerFolder", _ => return };
+                    self.send(&format!("shellopen {to}"));
+                    self.close_launcher();
+                }
+                Foot::User => {
+                    let items = [(1, "Configurações da conta".to_owned(), false), (0, String::new(), false), (2, "Bloquear".into(), false), (3, "Sair da conta".into(), false)];
+                    match self.popup(&items) {
+                        1 => { self.send("shellopen ms-settings:accounts"); self.close_launcher(); }
+                        2 => { self.close_launcher(); self.send("power lock"); }
+                        3 => self.alert_open(super::alerta::Ask::Power("signout")),
+                        _ => {}
+                    }
+                }
                 Foot::Power => {
                     let items = [(1, "Bloquear".to_owned(), false), (2, "Suspender".into(), false), (0, String::new(), false), (3, "Reiniciar".into(), false), (4, "Desligar".into(), false), (0, String::new(), false), (5, "Sair da conta".into(), false)];
                     let what = match self.popup(&items) { 1 => "lock", 2 => "sleep", 3 => "restart", 4 => "shutdown", 5 => "signout", _ => return };
@@ -559,11 +661,48 @@ impl Dock {
         self.kick();
     }
 
+    /// a cell's label: an app's name, a file's, a Settings page's, or what the search does
+    fn cell_name(&self, val: &str) -> String {
+        if let Some(path) = val.strip_prefix("file:") { return self.recent.iter().find(|r| r.1 == path).map_or_else(|| path.to_owned(), |r| r.0.clone()); }
+        if let Some(rest) = val.strip_prefix("set:") { return rest.split_once('|').map_or(rest, |x| x.1).to_owned(); }
+        if let Some(q) = val.strip_prefix("find:") { return format!("Arquivos: {q}"); }
+        if let Some(q) = val.strip_prefix("web:") { return format!("Web: {q}"); }
+        self.all_apps.iter().find(|(_, id)| id == val).map(|(n, _)| n.clone()).unwrap_or_default()
+    }
+
     fn launch(&mut self, id: &str) {
-        *self.uses.entry(id.to_owned()).or_insert(0) += 1;
-        save_uses(&self.uses);
-        self.send(&format!("openapp {id}"));
+        let enc = |q: &str| q.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
+        if let Some(path) = id.strip_prefix("file:") { self.send(&format!("shellopen {path}")); }
+        else if let Some(rest) = id.strip_prefix("set:") { self.send(&format!("shellopen {}", rest.split('|').next().unwrap_or(rest))); }
+        else if let Some(q) = id.strip_prefix("find:") { self.send(&format!("shellopen search-ms:query={}&crumb=location:{}", enc(q), enc(&std::env::var("USERPROFILE").unwrap_or_default()))); }
+        else if let Some(q) = id.strip_prefix("web:") { self.send(&format!("shellopen https://www.google.com/search?q={}", enc(q))); }
+        else {
+            *self.uses.entry(id.to_owned()).or_insert(0) += 1;
+            save_uses(&self.uses);
+            self.send(&format!("openapp {id}"));
+        }
         self.close_launcher();
+    }
+
+    /// Right-click on a cell: Start's menu for it (pin to the top, run as administrator, uninstall)
+    pub(super) fn launcher_right_click(&mut self, x: f32, y: f32) {
+        if self.ajustes_active() { return; }
+        let s = self.s;
+        let Some(lc) = &self.launcher else { return };
+        let Some(id) = lc.cell_at(x - lc.rect.0, y - lc.rect.1, s).and_then(|k| lc.place(&k).map(|p| p.val.clone())) else { return };
+        if !self.all_apps.iter().any(|(_, a)| *a == id) { return; } // files, Settings, search: nothing to pin
+        let pinned = self.start_pins.contains(&id);
+        let items = [(1, if pinned { "Desafixar do Iniciar" } else { "Fixar no Iniciar" }.to_owned(), false), (2, "Executar como administrador".into(), false), (0, String::new(), false), (3, "Desinstalar".into(), false)];
+        match self.popup(&items) {
+            1 => {
+                if pinned { self.start_pins.retain(|p| *p != id); } else { self.start_pins.push(id); }
+                save_pins(&self.start_pins);
+                self.launcher_layout(false);
+            }
+            2 => { self.send(&format!("runapp {id}")); self.close_launcher(); }
+            3 => { self.send("shellopen ms-settings:appsfeatures"); self.close_launcher(); }
+            _ => {}
+        }
     }
 
     fn query_changed(&mut self) {

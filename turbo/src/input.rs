@@ -5,10 +5,24 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
 use windows::{core::*, Win32::{Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::{Input::*, WindowsAndMessaging::*}}};
 
-/// the simulated mouse: horizontal position in counts at time t (100 ns, QPC), the same in every process
+/// the simulated mouse: horizontal position in counts at time t (100 ns, QPC), the same in every process. Smooth sweeps,
+/// or with OMEGA_SIM_FLICKS set (in both processes' environment) flicks the way a hand makes them: a quick turn of
+/// 600 to 1800 counts in 90 to 150 ms, then a rest, so a prediction that overshoots the stop shows
 pub fn sim_x(t: i64) -> f64 {
+    static FLICKS: OnceLock<bool> = OnceLock::new();
     let s = t as f64 / 1e7;
-    3000.0 * (std::f64::consts::TAU * s / 2.3).sin() + 1200.0 * (std::f64::consts::TAU * s / 0.9 + 1.0).sin()
+    if !*FLICKS.get_or_init(|| std::env::var_os("OMEGA_SIM_FLICKS").is_some()) {
+        return 3000.0 * (std::f64::consts::TAU * s / 2.3).sin() + 1200.0 * (std::f64::consts::TAU * s / 0.9 + 1.0).sin();
+    }
+    // every 0.45 s one flick, in pairs: out by a size from the pair's number (so both processes agree), back by the same
+    // (so where the mouse is needs no history: the report and the fit look it up thousands of times a second)
+    let (k, u) = ((s / 0.45).floor(), s % 0.45);
+    let h = |i: f64| { let x = (i * 12.9898).sin() * 43758.5453; x - x.floor() };
+    let pair = (k / 2.0).floor();
+    let size = 600.0 + 1200.0 * h(pair);
+    let f = (u / (0.09 + 0.06 * h(k + 0.5))).clamp(0.0, 1.0);
+    let step = f * f * f * (10.0 - 15.0 * f + 6.0 * f * f);   // minimum jerk, like a hand
+    if (k as i64).rem_euclid(2) == 0 { size * step } else { size * (1.0 - step) }
 }
 /// counts per second
 pub fn sim_rate(t: i64) -> f64 { (sim_x(t + 5_000) - sim_x(t - 5_000)) / 1e-3 }
@@ -62,10 +76,15 @@ impl Mouse {
     pub fn at(&self, t: i64) -> (f64, f64) {
         match self { Mouse::Sim => (sim_x(t), 0.0), Mouse::Raw(h) => h.lock().unwrap().at(t) }
     }
-    /// counts per second over the last 8 ms, for predicting where the mouse will be when the frame reaches the screen
+    /// counts per second, for predicting where the mouse will be when the frame reaches the screen. Over the last 8 ms,
+    /// but never more than the last 3 ms say: a hand stopping a flick slows down first, and a prediction that kept the
+    /// older speed would overshoot the stop and spring back. Zero once the mouse has sent nothing for 3 ms (a moving
+    /// mouse reports every 1 to 8 ms; a stopped one is silent).
     pub fn rate(&self, t: i64) -> (f64, f64) {
-        let (a, b) = (self.at(t - 80_000), self.at(t));
-        ((b.0 - a.0) / 8e-3, (b.1 - a.1) / 8e-3)
+        if let Mouse::Raw(h) = self { if h.lock().unwrap().v.back().map_or(true, |l| t - l.0 > 30_000) { return (0.0, 0.0); } }
+        let (a, m, b) = (self.at(t - 80_000), self.at(t - 30_000), self.at(t));
+        let axis = |long: f64, short: f64| if long * short <= 0.0 { 0.0 } else if short.abs() < long.abs() { short } else { long };
+        (axis((b.0 - a.0) / 8e-3, (b.0 - m.0) / 3e-3), axis((b.1 - a.1) / 8e-3, (b.1 - m.1) / 3e-3))
     }
 }
 

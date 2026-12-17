@@ -29,7 +29,6 @@ Cada parte é opcional, roda em segundo plano sem janela e tem um caminho de vol
 | **Dock** | Uma pílula no lugar da barra de tarefas, com desfoque real, ícones que crescem sob o cursor e física de mola. Apps, música tocando, rede, som, brilho, unidades, relógio, Lixeira e anéis de bateria dos seus fones e mouses. Arraste qualquer item para mudar de lugar. | não |
 | **Motor de memória** | Comprime a memória dos apps parados e libera RAM para o que você está usando, com sete políticas independentes (P1 a P7). Traz o painel ao vivo e guarda os Ajustes do dock. | não |
 | **Claude no dock** | O mascote do Claude Code encena no dock o que o Claude está fazendo: lendo, editando, executando, pensando, esperando por você. | não |
-| **Rusty Files** | Um explorador de arquivos rápido, feito em Rust, baixado do [GitHub oficial do projeto](https://github.com/gelenmedya/rustyfiles). | não |
 | **Camada da placa de vídeo** | Acompanha a GPU NVIDIA nos jogos e aplica ajustes no driver por interfaces oficiais, com backup e reversão. | sim |
 | **Modo Console** | Com um jogo na frente, congela os apps de fundo escolhidos e pausa serviços que causam travadas. Tudo volta ao sair do jogo. | sim |
 | **Visual do Windows** | Modo escuro com o destaque azul; Explorer, Iniciar, Notificações e Configurações redesenhados; cantos, animações e menus de contexto novos, pelo Windhawk e pelo Nilesoft Shell. | sim |
@@ -44,12 +43,26 @@ para o Claude no dock.
 
 1. Baixe o [`omega-setup.exe`](https://github.com/azdro-ui/omega-win/releases/latest/download/omega-setup.exe), um arquivo só, de cerca de 9 MB.
 2. Abra. O Omeguinha, o mascote, conduz tudo numa janela com a identidade do Omega.
-3. Escolha os componentes. Os que funcionam no seu PC já vêm marcados.
-4. Se escolheu algum componente de administrador, o Windows pergunta **uma vez só**.
-5. Pronto: “Abrir a personalização” leva direto ao painel.
+3. Escolha entre **O Omega completo** e **Só o deck** (veja abaixo).
+4. Em **Do seu jeito**, monte o dock: uma prévia ao vivo acompanha cada mudança (passe o mouse nela para sentir a lupa).
+   Lupa, o que aparece no dock (Música, Claude, Baterias, Brilho, Pen drives, Captura, Área de trabalho), prévias das
+   janelas, sair da frente sobre janelas maximizadas, a tecla Windows abrindo o menu do Omega no deck, pendências,
+   mensagens não lidas e bateria baixa. No Omega completo, também: Windows leve nos jogos, Omega Turbo (experimental,
+   começa desligado) e Modo Omega.
+5. No Omega completo, escolha os componentes. Os que funcionam no seu PC já vêm marcados.
+6. Se escolheu algum componente de administrador, o Windows pergunta **uma vez só**.
+7. A instalação mostra uma barra contínua com a porcentagem e cada etapa com o próprio progresso. No fim, o que foi
+   instalado aparece em cartões, e “Abrir a personalização” leva direto ao painel.
+
+**Só o deck**: só o dock entra no lugar da barra de tarefas, mais o Claude no dock se o Claude Code estiver no PC. Sem
+motor de memória, Modo Console, camada da placa de vídeo nem Visual do Windows; o Omega Turbo, o modo desempenho nos jogos
+e a pílula do Modo Omega ficam desligados. Os Ajustes do dock mostram só Dock e Baterias (o dock grava direto em
+`~/.omega/settings.json`) e explicam como ter o resto: rodar o instalador de novo e escolher o Omega completo. Como as
+atualizações automáticas vêm do motor de memória, **essa instalação não se atualiza sozinha**: rodar um instalador mais
+novo a atualiza.
 
 O que não vem dentro do instalador é baixado das fontes oficiais, com as licenças delas: **Windhawk** e **Nilesoft Shell**
-pelo `winget` (só com o Visual do Windows) e o **Rusty Files** do release mais recente do projeto.
+pelo `winget` (só com o Visual do Windows).
 Tudo fica em `%USERPROFILE%\.omega` (o programa instalado e os backups em `%USERPROFILE%\.omega\app`), e o Omega-Win
 aparece em **Configurações → Aplicativos → Aplicativos instalados**.
 
@@ -67,14 +80,15 @@ O motor de memória procura versões novas neste repositório quando inicia e a 
 uma notificação, baixa o `omega-setup.exe` e roda `omega-setup.exe --update` em silêncio, reinstalando só os componentes
 que você já tem. As partes de administrador só pedem permissão de novo quando realmente mudaram. Uma notificação confirma
 a versão nova. Para desligar ou procurar agora: painel → **Sobre e restaurar** → **Atualizar automaticamente** /
-**Verificar agora**.
+**Verificar agora**. Numa instalação **Só o deck**, sem o motor de memória, isso não acontece: para atualizar, rode um
+`omega-setup.exe` mais novo.
 
 ## Desinstalar
 
 Por **Configurações → Aplicativos instalados → Omega-Win**, ou no painel → **Sobre e restaurar → Desinstalar…**.
 O Omeguinha se despede e você escolhe se quer também:
 
-- **Remover também as ferramentas**: Windhawk, Nilesoft Shell e Rusty Files;
+- **Remover também as ferramentas**: Windhawk e Nilesoft Shell (e o Rusty Files, se uma versão antiga do Omega o instalou);
 - **Apagar minhas preferências**: a pasta `~/.omega`.
 
 O dock sai, a barra de tarefas do Windows volta, e a memória, a placa de vídeo e o visual voltam ao que eram antes do
@@ -111,7 +125,6 @@ arquivos `.md` não publicam. A estrutura do repositório e os detalhes estão n
 - [Windhawk](https://windhawk.net), da Ramen Software, e os [mods do Windhawk](https://github.com/ramensoftware/windhawk-mods)
   de m417z, crazyboyybs, Lockframe e incconutwo, cada um com a licença indicada no código-fonte.
 - [Nilesoft Shell](https://nilesoft.org), para os menus de contexto.
-- [Rusty Files](https://github.com/gelenmedya/rustyfiles), de gelenmedya.
 - [PresentMon](https://github.com/GameTechDev/PresentMon), da Intel (MIT), para medir os quadros nos jogos.
 - O systray-util do [Zebar](https://github.com/glzr-io/zebar) (MIT), adaptado para os ícones da bandeja.
 - [redragon-mouse-linux](https://github.com/rajchauhan28/redragon-mouse-linux) (MIT), pelo protocolo de bateria dos receptores 2.4G.

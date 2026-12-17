@@ -551,6 +551,10 @@ fn launchable(name: &str, id: &str) -> bool {
 pub fn app_icon(id: &str) {
     if let Some(i) = icon(&format!("shell:AppsFolder\\{id}")) { say(Msg::Icon { key: format!("@{id}"), w: i.w, h: i.h, px: i.px }); }
 }
+/// "fileicon <path>": a file's icon (the Start panel's recent files), as Msg::Icon under "@file:<path>"
+pub fn file_icon(path: &str) {
+    if let Some(i) = icon(path) { say(Msg::Icon { key: format!("@file:{path}"), w: i.w, h: i.h, px: i.px }); }
+}
 /// "power lock|sleep|restart|shutdown|signout": Start's power button. No console window flashes for shutdown.exe.
 pub fn power(what: &str) {
     use std::os::windows::process::CommandExt;
@@ -705,7 +709,10 @@ fn borderless() -> bool {
     unsafe {
         let h = GetForegroundWindow();
         if h.is_invalid() || shell_ui(h) { return false; }
-        if GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 || IsZoomed(h).as_bool() { return false; } // maximized frameless apps aren't games
+        // a real full screen drops the title bar AND the resizing frame (Chromium's F11 and video full screen, players,
+        // borderless games); a maximized app keeps its frame even when it draws its own title (Opera GX): not full screen
+        let st = GetWindowLongW(h, GWL_STYLE) as u32;
+        if st & WS_CAPTION.0 == WS_CAPTION.0 || st & WS_THICKFRAME.0 != 0 || IsZoomed(h).as_bool() { return false; }
         let (Some(m), mut r) = (monitor_rect(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)), RECT::default()) else { return false };
         GetWindowRect(h, &mut r).is_ok() && r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
     }
@@ -854,14 +861,17 @@ fn perf_apply() {
     let tr = crate::agent_sys::reg_get_dword(PERSONALIZE, "EnableTransparency");
     let _ = std::fs::create_dir_all(f.parent().unwrap_or(Path::new(".")));
     if std::fs::write(&f, format!("{}\n{}\n{}\n{}", ai.iMinAnimate, client, tr.map(|v| v.to_string()).unwrap_or_default(), menu)).is_err() { return; }
+    // Quietly, with the game in front (2026-12-17: games dropped out to the desktop "sometimes"): the values change
+    // without WM_SETTINGCHANGE to every window (fWinIni 0), and transparency isn't touched while playing. It used to
+    // broadcast "ImmersiveColorSet" the moment a game came to the front: Explorer re-themed the shell over the game.
+    // Under a game in front transparency costs nothing anyway (nothing translucent is on screen).
+    let _ = trans_off;
     let mut off = ANIMATIONINFO { cbSize: 8, iMinAnimate: 0 };
     if anim_off {
-        spi(0x0049, 8, &mut off as *mut _ as _, 2); // SPI_SETANIMATION, send change (not persisted)
-        spi(0x1043, 0, std::ptr::null_mut(), 2); // client-area animation off
-        spi(0x1003, 0, std::ptr::null_mut(), 2); // menu animation off
+        spi(0x0049, 8, &mut off as *mut _ as _, 0); // SPI_SETANIMATION (not persisted, not broadcast)
+        spi(0x1043, 0, std::ptr::null_mut(), 0); // client-area animation off
+        spi(0x1003, 0, std::ptr::null_mut(), 0); // menu animation off
     }
-    if trans_off { crate::agent_sys::reg_set_dword(PERSONALIZE, "EnableTransparency", 0); }
-    broadcast_theme();
 }
 pub fn perf_restore() {
     let _g = PERF_LOCK.lock();
@@ -875,11 +885,16 @@ pub fn perf_restore() {
     spi(0x0049, 8, &mut ai as *mut _ as _, 2);
     spi(0x1043, 0, client as isize as *mut c_void, 2);
     if let Some(m) = num(3) { spi(0x1003, 0, m as isize as *mut c_void, 2); }
-    match num(2) {
-        Some(t) => crate::agent_sys::reg_set_dword(PERSONALIZE, "EnableTransparency", t as u32),
-        None => crate::agent_sys::reg_delete(PERSONALIZE, "EnableTransparency"), // it did not exist before: Windows' default
+    // transparency: only if it differs from what was recorded (an older version turned it off during games); a theme
+    // broadcast otherwise re-themes the shell for nothing
+    let now = crate::agent_sys::reg_get_dword(PERSONALIZE, "EnableTransparency").map(|v| v as i32);
+    if now != num(2) {
+        match num(2) {
+            Some(t) => crate::agent_sys::reg_set_dword(PERSONALIZE, "EnableTransparency", t as u32),
+            None => crate::agent_sys::reg_delete(PERSONALIZE, "EnableTransparency"), // it did not exist before: Windows' default
+        }
+        broadcast_theme();
     }
-    broadcast_theme();
     let _ = std::fs::remove_file(&f); // only after a restore: a bad read keeps the values for a retry
 }
 
@@ -919,9 +934,30 @@ unsafe extern "system" fn win_event(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32
     if ev != 0x800C { CHROME_WAKE.set(); } // a title doesn't move anything
 }
 
-/// Win+1..9 in the dock's order (the hidden taskbar's handler would follow ITS order)
+/// the Win key pressed with nothing else since: released like that it opens the Omega Start panel
+static WIN_ALONE: AtomicBool = AtomicBool::new(false);
+
+/// Win+1..9 in the dock's order (the hidden taskbar's handler would follow ITS order), and the Win key alone opening the
+/// dock's own Start panel instead of Windows' (2026-12-17). Win+anything else (Win+E, Win+D, Win+Shift+S) is Windows'.
 unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if code >= 0 && (w.0 as u32 == WM_KEYDOWN || w.0 as u32 == WM_SYSKEYDOWN) {
+    let msg = w.0 as u32;
+    if code >= 0 && (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
+        let k = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
+        let injected = k.flags.0 & 0x10 != 0; // LLKHF_INJECTED: our own mask key, or another program's
+        if (k.vkCode == 0x5B || k.vkCode == 0x5C) && !injected && WIN_ALONE.swap(false, Relaxed) && crate::settings::flag("/dock/win_start", true) {
+            unsafe {
+                keybd_event(0xE8, 0, KEYBD_EVENT_FLAGS(0), 0); // Win + a key that does nothing: Windows' Start stays shut
+                keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+            }
+            say(Msg::StartKey);
+        }
+    }
+    if code >= 0 && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+        let k = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
+        if k.vkCode == 0x5B || k.vkCode == 0x5C { if k.flags.0 & 0x10 == 0 && !WIN_ALONE.load(Relaxed) { WIN_ALONE.store(unsafe { GetAsyncKeyState(0x5B) as u16 & 0x8000 == 0 && GetAsyncKeyState(0x5C) as u16 & 0x8000 == 0 }, Relaxed); } }
+        else { WIN_ALONE.store(false, Relaxed); } // Win + something: that combination is Windows'
+    }
+    if code >= 0 && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
         let vk = unsafe { (*(l.0 as *const KBDLLHOOKSTRUCT)).vkCode };
         let down = |k: i32| unsafe { GetAsyncKeyState(k) } as u16 & 0x8000 != 0;
         if (down(0x5B) || down(0x5C)) && !(down(0x10) || down(0x11) || down(0x12)) && (0x31..=0x39).contains(&vk) {
@@ -949,7 +985,7 @@ unsafe extern "system" fn hook_wnd(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_DEVICECHANGE if wp.0 == 0x8000 || wp.0 == 0x8004 => { DEV_DUE.store(now_ms() + 2000, Relaxed); LRESULT(1) }
         WM_TIMER if wp.0 == T_HOOKS => {
             // a game in front: no keyboard hook at all (anti-cheat safety)
-            let want = !GAME.load(Relaxed) && crate::settings::flag("/dock/win_numbers", true);
+            let want = !GAME.load(Relaxed) && (crate::settings::flag("/dock/win_numbers", true) || crate::settings::flag("/dock/win_start", true));
             let cur = KB_HOOK.load(Relaxed);
             unsafe {
                 if want && cur == 0 {

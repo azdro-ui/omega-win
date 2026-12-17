@@ -37,6 +37,7 @@ anéis de bateria, brilhos neon discretos, cantos contínuos, tipografia limpa �
 - **Acesso pela borda**: a borda de baixo no centro traz o dock sobre app maximizado. Com jogo ou tela cheia na frente,
   nenhuma borda revela nada (Alt+Tab devolve o dock).
 - **Esconder inteligente**: uma janela comum que encosta na faixa do dock o esconde (como no macOS); a borda de baixo o traz.
+- **Pendências** (`dock/src/pendencias.rs`, `pend_ui.rs`, 12/12/2026): um ponto no canto do ícone, azul enquanto um navegador baixa algo (arquivos `.crdownload`/`.part` na pasta Downloads) e âmbar quando o app tem notificações na Central de Ações (do `wpndatabase.db`, o mesmo dos contadores) ou pediu atenção. Ao passar o mouse, o próprio dock se estica para cima (como no Iniciar, mas baixo) com os itens lado a lado sobre o ícone: o download com tamanho e velocidade (clique: mostra na pasta), a notificação com título e texto (clique: abre o app). As prévias das janelas ficam acima dela. Desliga em Ajustes → Dock → "Pendências dos apps".
 - **Cliques**: Shift+clique = nova janela, Ctrl+Shift+clique = como administrador, roda do mouse sobre um ícone alterna entre
   as janelas do app, clique na capa da música traz o app que está tocando.
 - **Lixeira** no dock: clique abre, botão direito esvazia (o Windows confirma), arquivo solto nela vai para a Lixeira.
@@ -136,6 +137,8 @@ Omega…", ou `omega-dock --ajustes` (WM_APP + 9, usado pelo último botão do i
 os mesmos textos e opções da antiga página `ram/settings.html` (removida; `/settings` agora só diz onde os ajustes foram). O dock
 lê e grava pela mesma API do motor de RAM (`ram/core/src/prefs.rs`): só loopback, token por execução (agora em `/api/token`), e o
 servidor confere tipo, limite e formato de cada valor antes de gravar. Tudo salva sozinho e vale na hora, sem reiniciar.
+Numa instalação "só o deck" (17/12/2026), sem motor de RAM, o dock grava direto em `~/.omega/settings.json` e os Ajustes
+mostram só Dock e Baterias, com uma nota de como ter o resto.
 Ações sem volta (esvaziar a Lixeira, reiniciar, desligar, sair, restaurar padrões, desinstalar) pedem para segurar um botão numa
 cápsula que sai do dock (`dock/src/alerta.rs`), no lugar das caixas do Windows.
 - **Dock**:
@@ -327,16 +330,34 @@ menta `#3DF2A0` · âmbar `#FFB547` · vermelho `#FF5A4F` · Segoe UI Variable �
 - Modo Console;
 - o visual do Windows: `apply-system`, o tema do menu e as fontes dos mods do Windhawk, compilados na instalação.
 
-O que não vem dentro é baixado das fontes oficiais:
-- Windhawk e Nilesoft Shell, pelo `winget`;
-- **Rusty Files**, do release mais recente em `github.com/gelenmedya/rustyfiles`, instalado em silêncio e por usuário.
+O que não vem dentro é baixado das fontes oficiais: Windhawk e Nilesoft Shell, pelo `winget`. O Rusty Files deixou de ser
+instalado em 17/12/2026.
 
 Abre numa janela do Edge com a nossa identidade e o Omeguinha no centro conduzindo. Ele cai e se apresenta, e reage aos
-componentes que você marca. Em cada etapa faz uma cena:
+componentes que você marca.
+
+Telas (17/12/2026):
+- **Escolha**: "O Omega completo" (como antes) ou **"Só o deck"**: só o dock no lugar da barra de tarefas, mais o Claude no
+  dock se houver Claude Code. Sem motor de RAM, Modo Console, camada de GPU nem visual do Windows; Omega Turbo, modo
+  desempenho nos jogos e a pílula do Modo Omega desligados. Nesse modo os Ajustes do dock mostram só Dock e Baterias (o dock
+  grava direto em `~/.omega/settings.json`, já que não há motor) e uma nota explicando como ter o resto (rodar o instalador
+  de novo e escolher o Omega completo). Limitação: quem atualiza sozinho é o motor de RAM, então uma instalação "só o deck"
+  não se atualiza; rodar um instalador mais novo atualiza.
+- **"Do seu jeito"** (substitui o antigo questionário): prévia ao vivo do dock que acompanha cada mudança (ampliação que se
+  sente passando o mouse na prévia, itens surgindo e sumindo, prévias das janelas depois do tempo escolhido, contadores
+  vermelhos de não lidas, pontos de pendências, o dock deslizando para fora sobre uma janela maximizada). Controles: Lupa
+  (0–60%), No dock (Música, Claude, Baterias, Brilho, Pen drives, Captura, Área de trabalho), Prévias das janelas (Não /
+  Rápidas / Com calma), Sai da frente (esconder sobre janelas maximizadas), Tecla Windows (abre o menu do Omega no deck),
+  Pendências, Mensagens não lidas, Bateria baixa; e, só no Omega completo, "O Omega": Windows leve nos jogos, Omega Turbo
+  (experimental, começa desligado) e Modo Omega.
+- **Componentes** (só no Omega completo).
+- **Instalação**: uma barra contínua com porcentagem, uma linha por etapa com a própria linha de progresso e o estado
+  "agora / pronto / não deu", com a etapa atual sempre à vista. No fim, o que foi instalado aparece em cartões.
+
+Em cada etapa o Omeguinha faz uma cena:
 - monta o dock;
 - pisa no pente de RAM;
 - chama o Claude;
-- pega a pasta do Rusty Files;
 - pede licença com um escudo antes do UAC;
 - põe o headset para a GPU;
 - congela uma janela para o Modo Console;
@@ -349,7 +370,7 @@ Tudo fica em `%USERPROFILE%\.omega\app`, junto com os backups que o visual tira 
 
 **Desinstalar:** por Aplicativos instalados, ou em **painel → Sobre e restaurar → Desinstalar…**. As duas abrem
 `omega-setup.exe --uninstall`, a mesma janela, com o Omeguinha se despedindo. Há duas opções:
-- "remover também as ferramentas": Windhawk, Nilesoft Shell e Rusty Files;
+- "remover também as ferramentas": Windhawk e Nilesoft Shell (e o Rusty Files, se uma versão antiga do Omega o instalou);
 - "apagar minhas preferências": `~/.omega`.
 
 O desinstalador tira os hooks do Claude (só os do Omega) e roda `scripts\uninstall.ps1` elevado uma vez. Esse script desfaz
