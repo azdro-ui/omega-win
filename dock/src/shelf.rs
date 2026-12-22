@@ -385,7 +385,9 @@ mod tests {
         let v: Vec<String> = ["ação 🎮.txt", "sub"].iter().map(|n| s(&d.join(n))).collect();
         std::fs::write(&v[0], "x").unwrap();
         std::fs::create_dir(&v[1]).unwrap();
-        assert_eq!(crate::drop::files(&data(&v).unwrap()), v);
+        // the shell gives long names back for a short one (GitHub's temp folder is RUNNER~1): the same files all the same
+        let real = |v: &[String]| v.iter().map(|p| std::fs::canonicalize(p).unwrap()).collect::<Vec<_>>();
+        assert_eq!(real(&crate::drop::files(&data(&v).unwrap())), real(&v));
         assert!(data(&[s(&d.join("sumiu"))]).is_err());
         let _ = std::fs::remove_dir_all(d);
     }
