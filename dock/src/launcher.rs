@@ -7,6 +7,7 @@
 //! cascade row by row, one highlight gliding under the cursor and the arrow keys, results gliding to their new places
 //! as the search narrows, smooth scrolling. Typing filters live; Enter opens; Esc clears, then closes.
 use super::*;
+use crate::answers;
 
 pub(super) const LW: f32 = 660.0; // width (DIP), or the dock's own when wider
 pub(super) const LH: f32 = 500.0; // height above the dock's row (DIP)
@@ -14,6 +15,7 @@ const PAD: f32 = 22.0;
 const SEARCH_H: f32 = 42.0;
 const CELL_H: f32 = 98.0;
 const HEAD_H: f32 = 34.0;
+const LINE_H: f32 = 18.0; // a line of a command's output ("o|...")
 const FOOT_H: f32 = 56.0;
 const ICON: f32 = 50.0;
 const MIN_CELL: f32 = 100.0;
@@ -24,6 +26,12 @@ const CELL_OUT: (f32, f32) = (0.16, 1.0);
 const GLIDE: (f32, f32) = (0.42, 0.84); // a cell moving to its new place (search)
 const SCROLLING: (f32, f32) = (0.34, 1.0);
 const SEL_GLIDE: (f32, f32) = (0.26, 0.82); // the highlight following the cursor / the arrow keys
+
+/// characters in the search field
+const MOST: usize = 200;
+
+/// The path of a file a search found (the recent ones are Windows' shortcuts to them).
+fn found_path(val: &str) -> Option<&str> { val.strip_prefix("file:").filter(|p| !p.to_lowercase().ends_with(".lnk")) }
 
 fn pins_file() -> std::path::PathBuf { std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(r".omega\start-pins.txt") }
 /// the apps pinned to the top of the panel ("Fixados"), in order: one parsing name per line
@@ -74,7 +82,7 @@ fn save_uses(u: &HashMap<String, u32>) {
 }
 
 /// lower case, accents off: "Configurações" is found by "configuracoes"
-fn fold(s: &str) -> String {
+pub fn fold(s: &str) -> String {
     s.to_lowercase().chars().map(|c| match c {
         'á' | 'à' | 'â' | 'ã' | 'ä' => 'a', 'é' | 'è' | 'ê' | 'ë' => 'e', 'í' | 'ì' | 'î' | 'ï' => 'i',
         'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o', 'ú' | 'ù' | 'û' | 'ü' => 'u', 'ç' => 'c', c => c,
@@ -120,6 +128,9 @@ pub(super) struct Launcher {
     cells: HashMap<String, Cell>,
     places: Vec<Place>,
     query: String,
+    /// files whose name has the query (answers.rs): (path, is a folder); `listing`: not known yet, the first time
+    files: Vec<(String, bool)>,
+    listing: bool,
     sel: Option<String>,
     scroll: Spring,
     max_scroll: f32,
@@ -150,6 +161,7 @@ impl Dock {
     }
 
     fn open_launcher(&mut self) {
+        self.menu_close();
         if let Some(lc) = &mut self.launcher {
             // closing: it turns around, keeping its motion
             lc.t.tune(OPEN);
@@ -159,7 +171,6 @@ impl Dock {
             let seed = self.panel.as_ref().filter(|p| p.kind.stretch()).map(|p| (p.t.x * p.rect.3 / (LH * self.s), p.t.v * p.rect.3 / (LH * self.s)));
             self.close_panel_now();
             self.hide_tip();
-            self.send("preview -");
             match self.build_launcher() {
                 Ok(lc) => self.launcher = Some(lc),
                 Err(e) => { log(&format!("start panel: {e}")); return; }
@@ -291,7 +302,7 @@ impl Dock {
         Ok(Launcher {
             t: Spring::new(OPEN, 0.001), rect: (x0, y0, w, LH * s), root, clip, body, grid, text, caret, hl,
             hl_x: Spring::new(SEL_GLIDE, 0.2 * s), hl_y: Spring::new(SEL_GLIDE, 0.2 * s), hl_a: Spring::new(SEL_GLIDE, 0.002),
-            cells: HashMap::new(), places: Vec::new(), query: String::new(), sel: None, scroll: Spring::new(SCROLLING, 0.2 * s), max_scroll: 0.0,
+            cells: HashMap::new(), places: Vec::new(), query: self.run.as_ref().filter(|r| r.code.is_none()).map_or_else(String::new, |r| format!("> {}", r.cmd)), files: Vec::new(), listing: false, sel: None, scroll: Spring::new(SCROLLING, 0.2 * s), max_scroll: 0.0,
             view: (vt, vh), cols, cell_w, opened: Instant::now(), asked: HashSet::new(), foot,
         })
     }
@@ -310,7 +321,7 @@ impl Dock {
         let (s, c) = (self.s, self.c.clone());
         let Some(lc) = &self.launcher else { return };
         let tw = lc.rect.2 - (2.0 * PAD + 42.0 + 16.0) * s;
-        let (text, color) = if lc.query.is_empty() { ("Pesquisar apps, configurações e arquivos", gfx::TEXT3) } else { (lc.query.as_str(), TEXT) };
+        let (text, color) = if lc.query.is_empty() { ("Pesquisar, fazer uma conta ou > para rodar um comando", gfx::TEXT3) } else { (lc.query.as_str(), TEXT) };
         let Ok(b) = self.gfx.text_brush(&c, tw.ceil() as u32, (22.0 * s).ceil() as u32, s, -1, &[Line { text, size: 15.0, bold: false, color, top: 1.5 }]) else { return };
         let _ = lc.text.SetBrush(&b);
         let _ = lc.text.SetSize(v2(tw.ceil(), 22.0 * s));
@@ -321,8 +332,9 @@ impl Dock {
     /// What the grid lists, in order: (key, is a header, header text or the app's parsing name).
     fn launcher_rows(&self) -> Vec<(String, bool, String)> {
         let Some(lc) = &self.launcher else { return vec![] };
-        if self.all_apps.is_empty() { return vec![("h|load".into(), true, "Carregando apps…".into())]; }
         let q = lc.query.trim();
+        if let Some(cmd) = q.strip_prefix('>') { return self.command_rows(cmd.trim()); }
+        if self.all_apps.is_empty() { return vec![("h|load".into(), true, "Carregando apps…".into())]; }
         let uses = |id: &str| self.uses.get(id).copied().unwrap_or(0);
         let mut rows = Vec::new();
         if q.is_empty() {
@@ -346,10 +358,25 @@ impl Dock {
         } else {
             let mut hits: Vec<(u32, &String, &String)> = self.all_apps.iter().filter_map(|(n, id)| Some((score(n, q)? * 1000 + uses(id).min(999), n, id))).collect();
             hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+            // letters merely in order ("bnts") only when nothing answers better
+            if !lc.files.is_empty() || hits.first().is_some_and(|h| h.0 >= 200_000) { hits.retain(|h| h.0 >= 200_000); }
+            if let Some(v) = answers::calc(q) {
+                rows.push((String::new(), true, format!("= {}", answers::number(v, true))));
+                rows.push((format!("=|{q}"), false, format!("copy:{}", answers::number(v, false))));
+            }
             // the same key as in "All apps": a result glides there from where it was
-            rows.push(("h|all".into(), true, if hits.is_empty() { "Nenhum app encontrado".into() } else { "Resultados".into() }));
+            if !hits.is_empty() || rows.is_empty() && lc.files.is_empty() { rows.push(("h|all".into(), true, if hits.is_empty() { "Nenhum app encontrado".into() } else { "Resultados".into() })); }
             rows.extend(hits.into_iter().map(|(_, _, id)| (format!("a|{id}"), false, id.clone())));
-            // like Start: Windows Settings pages, then files and the web
+            let notes = self.notes_find(&fold(q).split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+            if !notes.is_empty() && q.chars().count() > 1 {
+                rows.push(("h|note".into(), true, "Notas".into()));
+                rows.extend(notes.into_iter().take(lc.cols).map(|v| (format!("n|{v}"), false, v)));
+            }
+            if !lc.files.is_empty() {
+                rows.push(("h|file".into(), true, "Arquivos".into()));
+                rows.extend(lc.files.iter().take(lc.cols * 2).map(|(p, _)| (format!("r|{p}"), false, format!("file:{p}"))));
+            } else if lc.listing { rows.push(("h|file".into(), true, "Listando seus arquivos pela primeira vez…".into())); }
+            // like Start: Windows Settings pages, then the Explorer's search and the web
             // a Settings page only when one of its words starts with what was typed (the apps' forgiving match found
             // "som" in Bluetooth and Storage)
             let fq = fold(q);
@@ -363,8 +390,74 @@ impl Dock {
             rows.push(("h|more".into(), true, "Mais".into()));
             rows.push((format!("f|{q}"), false, format!("find:{q}")));
             rows.push((format!("w|{q}"), false, format!("web:{q}")));
+            rows.push((format!("x|{q}"), false, format!("run:{q}")));
         }
+        for r in rows.iter_mut().filter(|r| r.1) { r.0 = format!("h|{}", r.2); } // a header with other words is another one
         rows
+    }
+
+    /// "> command": what it said, then how it stands.
+    fn command_rows(&self, cmd: &str) -> Vec<(String, bool, String)> {
+        let head = |t: String| (format!("h|{t}"), true, t);
+        match &self.run {
+            Some(r) if r.cmd == cmd => {
+                let mut rows: Vec<_> = r.lines.iter().enumerate().map(|(i, l)| (format!("o|{}|{}", r.id, r.gone + i), true, l.clone())).collect();
+                rows.push(head(match r.code {
+                    None => "Rodando… Esc para".into(),
+                    Some(_) if r.stopped => "Parado".into(),
+                    Some(0) if r.lines.is_empty() => "Pronto, sem nada a dizer".into(),
+                    Some(0) => "Pronto".into(),
+                    Some(c) => format!("Terminou com o código {c}"),
+                }));
+                rows
+            }
+            Some(r) if r.code.is_none() => vec![head(format!("Ainda rodando: {}. Esc para", r.cmd))],
+            _ if cmd.is_empty() => vec![head("Digite um comando e tecle Enter. Por exemplo: > ipconfig".into())],
+            _ => vec![head("Enter para rodar".into())],
+        }
+    }
+    /// Enter on "> command".
+    fn command_run(&mut self) {
+        let Some(cmd) = self.launcher.as_ref().and_then(|lc| lc.query.trim().strip_prefix('>')).map(|c| c.trim().to_owned()) else { return };
+        if cmd.is_empty() || self.run.as_ref().is_some_and(|r| r.code.is_none()) { return; }
+        match answers::run(&cmd) {
+            Ok(r) => { self.run = Some(r); self.launcher_layout(false); }
+            Err(Ok((file, args))) => {
+                self.send(&format!("openwith {file}\t{args}"));
+                self.close_launcher();
+            }
+            Err(Err(e)) => self.send(&format!("toast Iniciar\tNão consegui rodar: {e}")),
+        }
+    }
+    pub(super) fn launcher_ran(&mut self, id: u32, lines: Vec<String>, code: Option<i32>) {
+        let Some(r) = self.run.as_mut().filter(|r| r.id == id) else { return };
+        r.add(lines);
+        r.code = code;
+        let cmd = r.cmd.clone();
+        if self.launcher.as_ref().is_some_and(|lc| lc.query.trim_start().starts_with('>')) {
+            self.launcher_layout(false);
+            if let Some(lc) = &mut self.launcher { lc.scroll.set(lc.max_scroll, false); } // the end, as a console shows it
+            self.launcher_cells(false);
+        } else if code.is_some() && self.launcher.is_none() { self.send(&format!("toast Comando terminado\t{cmd}")); }
+    }
+
+    /// Asks for the files with the query's words in their names.
+    pub(super) fn launcher_find(&mut self) {
+        let Some(lc) = &mut self.launcher else { return };
+        let q = lc.query.trim();
+        if q.chars().count() < 2 || q.starts_with('>') { lc.files.clear(); answers::forget(); return; }
+        // meanwhile, those already found that still answer
+        let words: Vec<String> = fold(q).split_whitespace().map(str::to_owned).collect();
+        lc.files.retain(|(p, _)| { let n = fold(p.rsplit('\\').next().unwrap_or("")); words.iter().all(|w| n.contains(w)) });
+        answers::find(q.to_owned());
+    }
+    pub(super) fn launcher_files(&mut self, q: &str, found: Vec<(String, bool)>, listing: bool) {
+        let Some(lc) = self.launcher.as_mut().filter(|lc| lc.query.trim() == q) else { return };
+        if lc.files == found && lc.listing == listing { return; }
+        // not chosen by the user, only the first one: the first one of the new list, then
+        if lc.sel.as_ref() == lc.places.iter().find(|p| !p.head).map(|p| &p.key) { lc.sel = None; }
+        (lc.files, lc.listing) = (found, listing);
+        self.launcher_layout(false);
     }
 
     /// Lays the grid out from scratch (cells keep their visuals and glide to their new places). `fresh`: the panel is
@@ -379,8 +472,9 @@ impl Dock {
         for (key, head, val) in rows {
             if head {
                 if col != 0 { col = 0; y += CELL_H * s; }
+                let h = if key.starts_with("o|") { LINE_H } else { HEAD_H };
                 places.push(Place { key, head, val, x: PAD * s, y });
-                y += HEAD_H * s;
+                y += h * s;
             } else {
                 places.push(Place { key, head, val, x: PAD * s + col as f32 * cw, y });
                 col += 1;
@@ -433,7 +527,7 @@ impl Dock {
             if let Ok(ch) = lc.grid.Children() { let _ = ch.InsertAtTop(&cell.vis); }
             if !p.head && !self.app_icons.contains_key(&format!("@{}", p.val)) && lc.asked.insert(p.val.clone()) {
                 if let Some(path) = p.val.strip_prefix("file:") { self.send(&format!("fileicon {path}")); }
-                else if !["set:", "find:", "web:"].iter().any(|k| p.val.starts_with(k)) { self.send(&format!("appicon {}", p.val)); }
+                else if !["set:", "find:", "web:", "copy:", "run:", "note:"].iter().any(|k| p.val.starts_with(k)) { self.send(&format!("appicon {}", p.val)); }
             }
             lc.cells.insert(p.key.clone(), cell);
         }
@@ -445,7 +539,17 @@ impl Dock {
         let vis = c.CreateContainerVisual()?;
         let (tile, icon, label) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
         for v in [&tile, &icon, &label] { vis.Children()?.InsertAtTop(v)?; }
-        if p.head {
+        if p.key.starts_with("o|") {
+            let (w, h) = ((lc.rect.2 - 2.0 * PAD * s).ceil(), (LINE_H * s).ceil());
+            label.SetBrush(&self.gfx.console(&c, w as u32, h as u32, s, &p.val, TEXT)?)?;
+            label.SetSize(v2(w, h))?;
+            label.SetOffset(v3(6.0 * s, 0.0))?;
+        } else if p.head && p.val.starts_with("= ") {
+            let (w, h) = ((lc.rect.2 - 2.0 * PAD * s).ceil(), (HEAD_H * s).ceil());
+            label.SetBrush(&self.gfx.text_brush(&c, w as u32, h as u32, s, -1, &[Line { text: &p.val, size: 22.0, bold: true, color: TEXT, top: 1.0 }])?)?;
+            label.SetSize(v2(w, h))?;
+            label.SetOffset(v3(6.0 * s, 0.0))?;
+        } else if p.head {
             let w = lc.rect.2 - 2.0 * PAD * s;
             vis.SetSize(v2(w, HEAD_H * s))?;
             label.SetBrush(&self.gfx.text_brush(&c, w.ceil() as u32, (20.0 * s).ceil() as u32, s, -1, &[Line { text: &p.val, size: 13.0, bold: true, color: TEXT2, top: 1.0 }])?)?;
@@ -459,7 +563,7 @@ impl Dock {
             let (ix, iy, isz) = (((cw - ICON * s) / 2.0).round(), (12.0 * s).round(), ICON * s);
             icon.SetSize(v2(isz, isz))?;
             icon.SetOffset(v3(ix, iy))?;
-            let glyph = if p.val.starts_with("set:") { Some("gear") } else if p.val.starts_with("find:") || p.val.starts_with("web:") { Some("search") } else { None };
+            let glyph = if p.val.starts_with("set:") { Some("gear") } else if p.val.starts_with("copy:") { Some("copy") } else if p.val.starts_with("run:") { Some("play") } else if p.val.starts_with("note:") { Some("note") } else if p.val.starts_with("find:") || p.val.starts_with("web:") { Some("search") } else { None };
             if let Some(g) = glyph {
                 // Settings, files and web: the mark on the same soft tile as a letter
                 solid(&c, &tile, Rgba(255, 255, 255, 0.1), isz, isz, 14.0 * s)?;
@@ -479,9 +583,14 @@ impl Dock {
                 }
             } }
             let lw = (cw - 10.0 * s).ceil();
-            label.SetBrush(&self.gfx.text_brush(&c, lw as u32, (18.0 * s).ceil() as u32, s, 0, &[Line { text: &name, size: 12.0, bold: false, color: TEXT, top: 1.0 }])?)?;
-            label.SetSize(v2(lw, 18.0 * s))?;
-            label.SetOffset(v3((5.0 * s).round(), ((12.0 + ICON + 9.0) * s).round()))?;
+            // a file found: the folder it is in, below
+            let within = found_path(&p.val).and_then(|p| std::path::Path::new(p).parent()).map(|d| d.file_name().map_or_else(|| d.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()));
+            let (h, up) = if within.is_some() { (32.0, 6.0) } else { (18.0, 0.0) };
+            let mut lines = vec![Line { text: &name, size: 12.0, bold: false, color: TEXT, top: 1.0 }];
+            if let Some(d) = &within { lines.push(Line { text: d, size: 10.5, bold: false, color: gfx::TEXT3, top: 16.5 }); }
+            label.SetBrush(&self.gfx.text_brush(&c, lw as u32, (h * s).ceil() as u32, s, 0, &lines)?)?;
+            label.SetSize(v2(lw, (h * s).ceil()))?;
+            label.SetOffset(v3((5.0 * s).round(), ((12.0 + ICON + 9.0 - up) * s).round()))?;
         }
         vis.SetOpacity(0.0)?;
         Ok(Cell { vis, tile, icon, x: Spring::new(GLIDE, 0.2 * s), y: Spring::new(GLIDE, 0.2 * s), pop: Spring::new(CELL_IN, 0.002), due: Instant::now(), live: true })
@@ -566,6 +675,10 @@ impl Dock {
             if let Some(c) = lc.cells.remove(&k) { if let Ok(ch) = lc.grid.Children() { let _ = ch.Remove(&c.vis); } }
         }
         if lc.t.to == 0.0 && lc.t.resting() {
+            if let Some(lc) = &self.launcher { // the icons of what was searched go too
+                for k in lc.asked.iter().filter(|k| found_path(k).is_some_and(|p| !self.shelf.files.iter().any(|e| e.path == p))) { self.app_icons.remove(&format!("@{k}")); }
+            }
+            answers::forget();
             if let Some(lc) = self.launcher.take() { if let Ok(ch) = self.root.Children() { let _ = ch.Remove(&lc.root); } }
             if self.ajustes.take().is_some() { self.ajustes_flush(); } // its visuals went with the panel's; a pending save goes now
             self.set_region();
@@ -622,28 +735,21 @@ impl Dock {
                 Foot::Omega => self.ajustes_open(super::ajustes::Sec::Root),
                 // Start's folders beside power: Explorer and the user's own folders
                 Foot::Files => {
-                    let items = [(1, "Explorador de Arquivos".to_owned(), false), (0, String::new(), false), (2, "Documentos".into(), false), (3, "Downloads".into(), false),
-                        (4, "Imagens".into(), false), (5, "Músicas".into(), false), (6, "Vídeos".into(), false), (0, String::new(), false), (7, "Este Computador".into(), false)];
-                    let to = match self.popup(&items) { 1 => "explorer.exe", 2 => "shell:Personal", 3 => "shell:Downloads", 4 => "shell:My Pictures", 5 => "shell:My Music", 6 => "shell:My Video", 7 => "shell:MyComputerFolder", _ => return };
-                    self.send(&format!("shellopen {to}"));
-                    self.close_launcher();
+                    let open = |icon, name: &str, to: &'static str| row(icon, name, move |d| { d.send(&format!("shellopen {to}")); d.close_launcher(); });
+                    self.menu_show(None, vec![
+                        open("folder", "Explorador de Arquivos", "explorer.exe"), None, open("note", "Documentos", "shell:Personal"), open("download", "Downloads", "shell:Downloads"),
+                        open("image", "Imagens", "shell:My Pictures"), open("music", "Músicas", "shell:My Music"), open("play", "Vídeos", "shell:My Video"), None,
+                        open("screen", "Este Computador", "shell:MyComputerFolder")]);
                 }
                 Foot::User => {
-                    let items = [(1, "Configurações da conta".to_owned(), false), (0, String::new(), false), (2, "Bloquear".into(), false), (3, "Sair da conta".into(), false)];
-                    match self.popup(&items) {
-                        1 => { self.send("shellopen ms-settings:accounts"); self.close_launcher(); }
-                        2 => { self.close_launcher(); self.send("power lock"); }
-                        3 => self.alert_open(super::alerta::Ask::Power("signout")),
-                        _ => {}
-                    }
+                    self.menu_show(None, vec![
+                        row("w-user", "Configurações da conta", |d| { d.send("shellopen ms-settings:accounts"); d.close_launcher(); }), None,
+                        power("lock", "Bloquear", "lock"), power("exit", "Sair da conta", "signout")]);
                 }
                 Foot::Power => {
-                    let items = [(1, "Bloquear".to_owned(), false), (2, "Suspender".into(), false), (0, String::new(), false), (3, "Reiniciar".into(), false), (4, "Desligar".into(), false), (0, String::new(), false), (5, "Sair da conta".into(), false)];
-                    let what = match self.popup(&items) { 1 => "lock", 2 => "sleep", 3 => "restart", 4 => "shutdown", 5 => "signout", _ => return };
-                    // restarting, shutting down, signing out: the deck asks first, hold to confirm (alerta.rs)
-                    if matches!(what, "restart" | "shutdown" | "signout") { self.alert_open(super::alerta::Ask::Power(what)); return; }
-                    self.close_launcher();
-                    self.send(&format!("power {what}"));
+                    self.menu_show(None, vec![
+                        power("lock", "Bloquear", "lock"), power("moon", "Suspender", "sleep"), None, power("w-update", "Reiniciar", "restart"),
+                        power("power", "Desligar", "shutdown"), None, power("exit", "Sair da conta", "signout")]);
                 }
             }
             return;
@@ -663,16 +769,26 @@ impl Dock {
 
     /// a cell's label: an app's name, a file's, a Settings page's, or what the search does
     fn cell_name(&self, val: &str) -> String {
-        if let Some(path) = val.strip_prefix("file:") { return self.recent.iter().find(|r| r.1 == path).map_or_else(|| path.to_owned(), |r| r.0.clone()); }
+        if let Some(path) = val.strip_prefix("file:") { return self.recent.iter().find(|r| r.1 == path).map_or_else(|| path.rsplit('\\').next().unwrap_or(path).to_owned(), |r| r.0.clone()); }
         if let Some(rest) = val.strip_prefix("set:") { return rest.split_once('|').map_or(rest, |x| x.1).to_owned(); }
-        if let Some(q) = val.strip_prefix("find:") { return format!("Arquivos: {q}"); }
+        if let Some(q) = val.strip_prefix("find:") { return format!("Explorer: {q}"); }
+        if val.starts_with("copy:") { return "Copiar".into(); }
+        if let Some(h) = val.strip_prefix("note:") { return self.note_name(h); }
+        if let Some(q) = val.strip_prefix("run:") { return format!("Rodar: {q}"); }
         if let Some(q) = val.strip_prefix("web:") { return format!("Web: {q}"); }
         self.all_apps.iter().find(|(_, id)| id == val).map(|(n, _)| n.clone()).unwrap_or_default()
     }
 
     fn launch(&mut self, id: &str) {
         let enc = |q: &str| q.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
-        if let Some(path) = id.strip_prefix("file:") { self.send(&format!("shellopen {path}")); }
+        if let Some(q) = id.strip_prefix("run:") {
+            if let Some(lc) = &mut self.launcher { lc.query = format!("> {q}"); }
+            self.query_changed();
+            return self.command_run();
+        }
+        if let Some(h) = id.strip_prefix("note:") { self.close_launcher(); return self.note_go(h.parse().unwrap_or(0)); }
+        if let Some(v) = id.strip_prefix("copy:") { super::notes::clip_set(&v.encode_utf16().collect::<Vec<_>>()); }
+        else if let Some(path) = id.strip_prefix("file:") { self.send(&format!("shellopen {path}")); }
         else if let Some(rest) = id.strip_prefix("set:") { self.send(&format!("shellopen {}", rest.split('|').next().unwrap_or(rest))); }
         else if let Some(q) = id.strip_prefix("find:") { self.send(&format!("shellopen search-ms:query={}&crumb=location:{}", enc(q), enc(&std::env::var("USERPROFILE").unwrap_or_default()))); }
         else if let Some(q) = id.strip_prefix("web:") { self.send(&format!("shellopen https://www.google.com/search?q={}", enc(q))); }
@@ -690,36 +806,52 @@ impl Dock {
         let s = self.s;
         let Some(lc) = &self.launcher else { return };
         let Some(id) = lc.cell_at(x - lc.rect.0, y - lc.rect.1, s).and_then(|k| lc.place(&k).map(|p| p.val.clone())) else { return };
+        if let Some(p) = found_path(&id).map(str::to_owned) {
+            let (open, show, keep) = (id.clone(), p.clone(), p);
+            self.menu_show(None, vec![
+                row("window", "Abrir", move |d| d.launch(&open)),
+                row("folder", "Mostrar na pasta", move |d| { d.send(&format!("showfile {show}")); d.close_launcher(); }),
+                row("shelf", "Pôr na prateleira", move |d| d.shelf_add(vec![keep]))]);
+            return;
+        }
         if !self.all_apps.iter().any(|(_, a)| *a == id) { return; } // files, Settings, search: nothing to pin
         let pinned = self.start_pins.contains(&id);
-        let items = [(1, if pinned { "Desafixar do Iniciar" } else { "Fixar no Iniciar" }.to_owned(), false), (2, "Executar como administrador".into(), false), (0, String::new(), false), (3, "Desinstalar".into(), false)];
-        match self.popup(&items) {
-            1 => {
-                if pinned { self.start_pins.retain(|p| *p != id); } else { self.start_pins.push(id); }
-                save_pins(&self.start_pins);
-                self.launcher_layout(false);
-            }
-            2 => { self.send(&format!("runapp {id}")); self.close_launcher(); }
-            3 => { self.send("shellopen ms-settings:appsfeatures"); self.close_launcher(); }
-            _ => {}
-        }
+        let app = id.clone();
+        self.menu_show(None, vec![
+            row(if pinned { "unpin" } else { "pin" }, if pinned { "Desafixar do Iniciar" } else { "Fixar no Iniciar" }, move |d| {
+                if pinned { d.start_pins.retain(|p| *p != id); } else { d.start_pins.push(id); }
+                save_pins(&d.start_pins);
+                d.launcher_layout(false);
+            }),
+            row("w-shield", "Executar como administrador", move |d| { d.send(&format!("runapp {app}")); d.close_launcher(); }),
+            None,
+            row("trash", "Desinstalar", |d| { d.send("shellopen ms-settings:appsfeatures"); d.close_launcher(); })]);
     }
 
     fn query_changed(&mut self) {
         if let Some(lc) = &mut self.launcher { lc.scroll.set(0.0, false); lc.sel = None; }
         self.set_search();
+        self.launcher_find();
         self.launcher_layout(false);
     }
 
     /// A key while the panel has the keyboard; false = not ours.
     pub fn key_down(&mut self, vk: u32) -> bool {
-        if self.alert_key(vk) { return true; }
+        if self.alert_key(vk) || self.menu_key(vk) { return true; }
         if self.ajustes_active() { return self.ajustes_key(vk); }
         let Some(lc) = &mut self.launcher else { return false };
         if lc.t.to != 1.0 { return false; }
         let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
         match vk {
+            0x1B if self.run.as_ref().is_some_and(|r| r.code.is_none()) && lc.query.trim_start().starts_with('>') => { if let Some(r) = &mut self.run { r.stop(); } } // Esc: the command first
             0x1B => { if lc.query.is_empty() { self.close_launcher(); } else { lc.query.clear(); self.query_changed(); } } // Esc
+            0x0D if lc.query.trim_start().starts_with('>') => self.command_run(),
+            0x56 if ctrl => { // Ctrl+V: the first line of what was copied
+                let t = String::from_utf16_lossy(&super::notes::clip_get().unwrap_or_default());
+                let room = MOST - lc.query.chars().count().min(MOST);
+                lc.query.extend(t.trim_start().lines().next().unwrap_or("").chars().filter(|c| !c.is_control()).take(room));
+                self.query_changed();
+            }
             0x0D => {
                 // Enter: the selection, else the first app listed
                 let id = lc.sel.as_ref().and_then(|k| lc.place(k)).or_else(|| lc.places.iter().find(|p| !p.head)).map(|p| p.val.clone());
@@ -758,19 +890,19 @@ impl Dock {
 
     /// A typed character: the search narrows as you type.
     pub fn char_in(&mut self, ch: u32) {
-        if ch < 0x20 || ch == 0x7F { return; }
+        if ch < 0x20 || ch == 0x7F || self.menu_open() { return; }
         let Some(c) = char::from_u32(ch) else { return };
         if self.ajustes_active() { self.ajustes_char(c); return; }
         let Some(lc) = &mut self.launcher else { return };
         if lc.t.to != 1.0 { return; }
-        if lc.query.chars().count() >= 60 { return; }
+        if lc.query.chars().count() >= MOST { return; }
         lc.query.push(c);
         self.query_changed();
     }
 
     /// The dock lost the keyboard (another window came to the front, Start, a click elsewhere): the panel closes.
     pub fn on_activate(&mut self, active: bool) {
-        if !active && !self.menu_open { self.close_launcher(); self.alert_lost_focus(); }
+        if !active { self.menu_fold(); self.close_launcher(); self.alert_lost_focus(); }
     }
 }
 
@@ -789,8 +921,18 @@ mod tests {
     }
 }
 
+/// A row of the power menus. Restarting, shutting down, signing out: the deck asks first, hold to confirm (alerta.rs).
+fn power(icon: &'static str, name: &str, what: &'static str) -> Option<menu_ui::Row> {
+    row(icon, name, move |d| {
+        if matches!(what, "restart" | "shutdown" | "signout") { d.alert_open(super::alerta::Ask::Power(what)); return; }
+        d.close_launcher();
+        d.send(&format!("power {what}"));
+    })
+}
+
 /// The stress test's view of the panel (dock.rs probe).
 pub(super) fn probe_line(lc: &Launcher) -> String {
     let first: Vec<&str> = lc.places.iter().filter(|p| !p.head).take(8).map(|p| p.key.as_str()).collect();
-    format!("launcher t {} rect {:?} query {:?} sel {:?} scroll {} max {} places {} first {:?}", lc.t.x, lc.rect, lc.query, lc.sel, lc.scroll.x, lc.max_scroll, lc.places.len(), first)
+    let last = lc.places.iter().rev().find(|p| p.head).map(|p| p.val.as_str());
+    format!("launcher t {} rect {:?} query {:?} sel {:?} scroll {} max {} places {} first {:?} last {last:?} files {}", lc.t.x, lc.rect, lc.query, lc.sel, lc.scroll.x, lc.max_scroll, lc.places.len(), first, lc.files.len())
 }

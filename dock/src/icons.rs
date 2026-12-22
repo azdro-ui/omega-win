@@ -3,6 +3,7 @@
 
 const STROKE: &str = r#"fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round""#;
 const STROKE2: &str = r#"fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round""#;
+const STROKE25: &str = r#"fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round""#;
 const FILL: &str = r#"fill="currentColor" stroke="none""#;
 
 fn wrap(attrs: &str, body: &str) -> String { format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" {attrs}>{body}</svg>"#) }
@@ -58,12 +59,46 @@ pub fn svg(name: &str) -> Option<String> {
         "bluetooth" => (STROKE, r#"<path d="m7 7 10 10-5 5V2l5 5L7 17"/>"#),
         "play" => (FILL, r#"<path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5Z"/>"#),
         "pause" => (FILL, r#"<rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/>"#),
+        "next" => (FILL, r#"<path d="M5 5.2v13.6a1 1 0 0 0 1.56.83l10-6.8a1 1 0 0 0 0-1.66l-10-6.8A1 1 0 0 0 5 5.2Z"/><rect x="17.4" y="4.5" width="2.8" height="15" rx="1.2"/>"#),
+        "prev" => (FILL, r#"<path d="M19 5.2v13.6a1 1 0 0 1-1.56.83l-10-6.8a1 1 0 0 1 0-1.66l10-6.8A1 1 0 0 1 19 5.2Z"/><rect x="3.8" y="4.5" width="2.8" height="15" rx="1.2"/>"#),
         "volume" => (STROKE, r#"<path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4Z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>"#),
         "mute" => (STROKE, r#"<path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4Z"/><path d="m16 10 4 4M20 10l-4 4"/>"#),
         "music" => (STROKE, r#"<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>"#),
         "sun" => (STROKE, r#"<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>"#),
         "screen" => (STROKE, r#"<rect x="3" y="4.5" width="18" height="12" rx="2.5"/><path d="M8.5 20h7M12 16.5V20"/>"#),
         "check" => (STROKE, r#"<path d="m5 12.5 4.5 4.5L19 7.5"/>"#),
+        "close" => (STROKE2, r#"<path d="M6 6l12 12M18 6 6 18"/>"#),
+        // the floating notes (notes.rs): the dock's button, a new note, a list
+        "note" => (STROKE, r#"<path d="M5.5 4.5h13a1 1 0 0 1 1 1V14l-5.5 5.5h-8.5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z"/><path d="M14 19.5V15a1 1 0 0 1 1-1h4.5M8.5 9h7M8.5 12.5h4"/>"#),
+        "mic" => (STROKE, r#"<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>"#),
+        "mic-off" => (STROKE, r#"<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M4 4l16 16"/>"#),
+        // the shelf (shelf_ui.rs): an open tray, empty or with something in it
+        "shelf" => (STROKE, r#"<path d="M4 13.5 6.4 6a1.6 1.6 0 0 1 1.5-1.1h8.2A1.6 1.6 0 0 1 17.600 6L20 13.500V17.500a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 13.500h4.500l1.300 2.300h4.400l1.300-2.300H20"/>"#),
+        "shelf-full" => (STROKE, r#"<path d="M4 13.500h4.500l1.300 2.300h4.400l1.300-2.300H20V17.500a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 13.500l1.200-3.800M20 13.500l-1.200-3.800"/><path fill="currentColor" d="M8.500 4h7v6.500h-7z"/>"#),
+        "zip" => (STROKE, r#"<path d="M6.500 3.500h11a1.500 1.500 0 0 1 1.500 1.500v14a1.500 1.500 0 0 1-1.500 1.500h-11A1.500 1.500 0 0 1 5 19V5a1.500 1.500 0 0 1 1.500-1.500zM12 4v1.500M12 8v1.500"/><rect x="10.200" y="12" width="3.600" height="5" rx="1.200"/>"#),
+        "copy" => (STROKE, r#"<rect x="8.500" y="8.500" width="11" height="11" rx="2.500"/><path d="M5.500 15.500a1.500 1.500 0 0 1-1-1.400V6.500a2 2 0 0 1 2-2h7.600a1.500 1.500 0 0 1 1.400 1"/>"#),
+        "share" => (STROKE, r#"<path d="M20 4 10.500 13.500M20 4l-6 16-3.500-6.500L4 10z"/>"#),
+        // the menus
+        "window" => (STROKE, r#"<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 9.5h17"/>"#),
+        "pin" => (STROKE, r#"<path d="M9 4h6l-.8 6 3.3 3.5H6.5L9.8 10zM12 13.5V20"/>"#),
+        "unpin" => (STROKE, r#"<path d="M9 4h6l-.8 6 3.3 3.5H6.5L9.8 10zM12 13.5V20M4 4l16 16"/>"#),
+        "image" => (STROKE, r#"<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.8" cy="9.6" r="1.6"/><path d="m4.5 17.5 5-4.6 3.4 3 3-2.6 4 3.6"/>"#),
+        "lock" => (STROKE, r#"<rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>"#),
+        "moon" => (STROKE, r#"<path d="M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7z"/>"#),
+        "exit" => (STROKE, r#"<path d="M13.5 4.5H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h6.5M10.5 12H20M16.5 8.5 20 12l-3.5 3.5"/>"#),
+        "plus" => (STROKE2, r#"<path d="M12 5v14M5 12h14"/>"#),
+        "box" => (STROKE2, r#"<rect x="3.5" y="3.5" width="17" height="17" rx="5"/>"#),
+        // the notes (notes.rs)
+        "bold" => (STROKE25, r#"<path d="M7.500 5h5.700a3.400 3.400 0 0 1 0 6.800H7.500zM7.500 11.800h6.600a3.600 3.600 0 0 1 0 7.200H7.500z"/>"#),
+        "italic" => (STROKE2, r#"<path d="M10 5h8M6 19h8M14 5l-4 14"/>"#),
+        "underline" => (STROKE2, r#"<path d="M7 4.500v6.500a5 5 0 0 0 10 0V4.500M5.500 20h13"/>"#),
+        "marker" => (STROKE, r#"<path d="M9 13.500 16.200 5a1.600 1.600 0 0 1 2.300-.1l1.300 1.200a1.600 1.600 0 0 1 .1 2.300L12.500 16.800l-4.200.900zM4 20.500h16"/>"#),
+        "bullets" => (STROKE2, r#"<path d="M10 6.500h10M10 12h10M10 17.500h10M4.800 6.500h.01M4.800 12h.01M4.800 17.500h.01"/>"#),
+        "dots" => (STROKE25, r#"<path d="M5.500 12h.01M12 12h.01M18.500 12h.01"/>"#),
+        "twin" => (STROKE, r#"<rect x="8.500" y="8.500" width="11" height="11" rx="2.500"/><path d="M5.500 15.500a1.500 1.500 0 0 1-1-1.400V6.500a2 2 0 0 1 2-2h7.600a1.500 1.500 0 0 1 1.400 1M14 11.500v5M11.500 14h5"/>"#),
+        "sweep" => (STROKE, r#"<path d="M4 7h9M4 12.500h6M4 18h5M13 16.500l2.300 2.300 4.700-5"/>"#),
+        "undo" => (STROKE2, r#"<path d="M8.500 5 4.500 9l4 4M5 9h9a5.200 5.200 0 0 1 0 10.400h-3"/>"#),
+        "checklist" => (STROKE2, r#"<path d="m4 6.5 1.5 1.5L8.5 5M4 15.5l1.5 1.5 3-3M12 7h8M12 16h8"/>"#),
         // pendências (pendencias.rs): a download arriving, a window asking for you
         "download" => (STROKE2, r#"<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>"#),
         "attn" => (STROKE2, r#"<path d="M12 7v6"/><circle cx="12" cy="17" r=".6"/><circle cx="12" cy="12" r="9"/>"#),
@@ -116,7 +151,7 @@ mod tests {
 
     #[test]
     fn every_name_used_by_the_dock_exists() {
-        for n in ["w-system", "w-brush", "w-apps", "w-user", "w-clock", "w-access", "w-shield", "w-update", "w-wifi", "w-bt", "aj-star", "aj-dock", "aj-battery", "aj-memory", "aj-console", "aj-games", "aj-audio", "aj-bell", "aj-live", "aj-windows", "aj-adv", "chevron", "chevron-left", "start", "basket", "trash", "trash-full", "more", "less", "drive", "capture", "headphones", "mouse", "keyboard", "gamepad", "pen", "phone", "device", "bolt", "bluetooth", "play", "pause", "volume", "mute", "music", "sun", "screen", "check", "ethernet", "net-off", "wifi0", "wifi3"] {
+        for n in ["bold", "italic", "underline", "marker", "bullets", "dots", "twin", "sweep", "undo", "mic", "mic-off", "window", "pin", "unpin", "image", "lock", "moon", "exit", "next", "prev", "w-system", "w-brush", "w-apps", "w-user", "w-clock", "w-access", "w-shield", "w-update", "w-wifi", "w-bt", "aj-star", "aj-dock", "aj-battery", "aj-memory", "aj-console", "aj-games", "aj-audio", "aj-bell", "aj-live", "aj-windows", "aj-adv", "chevron", "chevron-left", "start", "basket", "trash", "trash-full", "more", "less", "drive", "capture", "headphones", "mouse", "keyboard", "gamepad", "pen", "phone", "device", "bolt", "bluetooth", "play", "pause", "volume", "mute", "music", "sun", "screen", "check", "ethernet", "net-off", "wifi0", "wifi3"] {
             let s = svg(n).unwrap_or_else(|| panic!("{n}"));
             assert!(s.starts_with("<svg xmlns") && s.ends_with("</svg>"));
         }

@@ -116,6 +116,11 @@ pub fn run() -> i32 {
     for i in 0..2000 { let ft = if i % 400 == 399 { 60.0 } else { 7.0 }; csv += &format!("game.exe,1,{:.4},{:.4},{:.4},1.0\r\n", cs_, ft, ft * 0.9); cs_ += ft; }
     let (fr, st_n) = perito::analyse_text("game", &csv);
     ok(fr == 2000 && st_n == 5,&format!("perito: gravação com BOM lida ({} quadros, {} travadas de 60 ms; o C# descartava o BOM sozinho)", fr, st_n));
+    // in front from 1 s to 60 s, away until 80 s, back until 100 s (looked at 10x/s)
+    let mut fo = perito::Focus::default(); for i in 0..=1000 { let t = i as f64 * 100.0; fo.see(t, (1000.0..60000.0).contains(&t) || t >= 80000.0); }
+    ok(fo.steady(5000.0, 5060.0) && fo.steady(90000.0, 90060.0) && !fo.steady(2000.0, 2060.0) && !fo.steady(59800.0, 60300.0) && !fo.steady(70000.0, 70033.0) && !fo.steady(81000.0, 81060.0) && (fo.front_ms - 75000.0).abs() < 300.0,
+        &format!("perito: fora do jogo, saindo e voltando não contam ({} s na frente de 100)", n(fo.front_ms / 1000.0, 1)));
+    ok(perito::is_game(r"\Device\HarddiskVolume3\x\Game.exe", "game") && !perito::is_game(r"\Device\x\game-launcher.exe", "game") && !perito::is_game("", "game"), "perito: o jogo na frente é reconhecido pelo nome do processo");
     let tot = perito::proc_totals(); ok(tot.len() > 30 && tot.contains_key("explorer"), &format!("perito: retrato de CPU por processo sem abrir processos ({} apps)", tot.len()));
 
     // brain
@@ -237,6 +242,16 @@ pub fn run() -> i32 {
     ok(capped_ok && hard && w0 > 250 << 20 && w1 <= 100 << 20 && rel == 1 && freed_cap && !cj.exists() && w2 > 250 << 20,
         &format!("P7: teto real neste processo ({} → {} MB), solto pelo diário como após uma queda (PID reaproveitado ignorado), memória volta ({} MB)", w0 >> 20, w1 >> 20, w2 >> 20));
     drop(big);
+
+    // P8: who is slowed, then a real change on this process undone through the journal like after a crash
+    use crate::p8;
+    let ap = r"\device\harddiskvolume3\program files\x\x.exe";
+    ok(p8::slows("opera", "navegador", ap) && p8::slows("EpicWebHelper", "app", ap) && !p8::slows("Discord", "comunicacao", ap) && !p8::slows("obs64", "app", ap) && !p8::slows("vgc", "sistema", ap)
+        && !p8::slows("GameInputRedistService", "app", ap) && !p8::slows("TextInputHost", "app", r"\device\harddiskvolume3\windows\systemapps\x\textinputhost.exe") && !p8::slows("omega-dock", "app", ap) && !p8::slows("jogo", "jogo", ap),
+        "P8: segura o disco dos apps de fundo, nunca do jogo, de gravadores, do anti-cheat, dos controles, do Windows ou do Omega");
+    let ij = std::env::temp_dir().join("omega-ram-selftest-io.txt"); let _ = std::fs::write(&ij, format!("{}|12345|0\r\nlixo\r\n", me));
+    let (low, during, again) = (p8::lower(me, &ij), p8::get(me), p8::lower(me, &ij)); let back = p8::recover(&ij);
+    ok(low && during == Some(1) && !again && back == 1 && p8::get(me) == Some(2) && !ij.exists(), "P8: disco em segundo plano de verdade neste processo e devolvido pelo diário (PID reaproveitado ignorado)");
 
     println!("{}", if fail == 0 { "selftest ok".to_string() } else { format!("{} falha(s)", fail) });
     if fail == 0 { 0 } else { 1 }

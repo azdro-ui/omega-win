@@ -34,42 +34,27 @@ pub fn shimmer(c: &Compositor, mask: &CompositionSurfaceBrush, w: f32, base: Rgb
 /// Pixel art on the compositor: one tiny solid sprite per art pixel. A frame only changes the colour of the cells that
 /// differ from the last one (a few dozen per frame), so nothing is drawn or uploaded (painting a surface through the
 /// software D2D device cost ~8 ms a frame: 10 % of a core at 12 fps).
-pub struct PixelGrid { pub root: ContainerVisual, cells: Vec<SpriteVisual>, last: Vec<u32>, brushes: std::collections::HashMap<u32, CompositionColorBrush>, c: Compositor }
+/// Pixel art on screen: one small surface the size of the canvas, scaled up with no smoothing (2026-12-18: it was one
+/// compositor cell per pixel; a dancing mascot changed hundreds of them a frame, 14 % of a core on the dock's UI thread).
+pub struct PixelGrid { pub root: ContainerVisual, surface: CompositionDrawingSurface, last: Vec<u32>, w: u32, h: u32 }
 impl PixelGrid {
     /// `w` x `h` cells of `u` px
-    pub fn new(c: &Compositor, w: i32, h: i32, u: f32) -> Result<PixelGrid> {
+    pub fn new(c: &Compositor, gfx: &crate::gfx::Gfx, w: i32, h: i32, u: f32) -> Result<PixelGrid> {
         let root = c.CreateContainerVisual()?;
         root.SetSize(Vector2 { X: w as f32 * u, Y: h as f32 * u })?;
-        let mut cells = Vec::with_capacity((w * h) as usize);
-        for y in 0..h {
-            for x in 0..w {
-                let v = c.CreateSpriteVisual()?;
-                v.SetSize(Vector2 { X: u, Y: u })?;
-                v.SetOffset(windows::Foundation::Numerics::Vector3 { X: x as f32 * u, Y: y as f32 * u, Z: 0.0 })?;
-                v.SetIsVisible(false)?;
-                root.Children()?.InsertAtTop(&v)?;
-                cells.push(v);
-            }
-        }
-        Ok(PixelGrid { root, last: vec![0; cells.len()], cells, brushes: Default::default(), c: c.clone() })
+        let (surface, brush) = gfx.pixel_surface(c, w as u32, h as u32)?;
+        let v = c.CreateSpriteVisual()?;
+        v.SetBrush(&brush)?;
+        v.SetSize(Vector2 { X: w as f32 * u, Y: h as f32 * u })?;
+        root.Children()?.InsertAtTop(&v)?;
+        Ok(PixelGrid { root, surface, last: Vec::new(), w: w as u32, h: h as u32 })
     }
-    /// shows `px` (ARGB per cell, 0 = empty)
-    pub fn show(&mut self, px: &[u32]) -> Result<()> {
-        for (i, &col) in px.iter().enumerate().take(self.cells.len()) {
-            if self.last[i] == col { continue; }
-            let cell = &self.cells[i];
-            if col >> 24 == 0 {
-                cell.SetIsVisible(false)?;
-            } else {
-                if !self.brushes.contains_key(&col) {
-                    let ui = windows::UI::Color { A: (col >> 24) as u8, R: (col >> 16) as u8, G: (col >> 8) as u8, B: col as u8 };
-                    self.brushes.insert(col, self.c.CreateColorBrushWithColor(ui)?);
-                }
-                cell.SetBrush(&self.brushes[&col])?;
-                cell.SetIsVisible(true)?;
-            }
-            self.last[i] = col;
-        }
+    /// shows `px` (ARGB per cell, 0 = empty): one repaint, only when something changed
+    pub fn show(&mut self, gfx: &crate::gfx::Gfx, px: &[u32]) -> Result<()> {
+        if self.last == px { return Ok(()); }
+        gfx.paint_pixels(&self.surface, px, self.w, self.h)?;
+        self.last.clear();
+        self.last.extend_from_slice(px);
         Ok(())
     }
 }

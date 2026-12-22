@@ -1,9 +1,10 @@
 //! %USERPROFILE%\.omega\settings.json: the choices made in the dock's Ajustes (dock/src/ajustes.rs, through omega-ram's /api/prefs,
 //! served and written only by omega-ram). Every program reads it here with its own default for anything missing, and
-//! re-reads it when the file changes (one stat at most every 2 s). The same file lives in ram/core, gpu/core and dock.
+//! re-reads it when the file changes (one stat at most every 2 s, none once a watcher calls `watched`). The same file lives in ram/core, gpu/core and dock.
 #![allow(dead_code)] // each program uses its own part
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
@@ -15,7 +16,9 @@ static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 /// the current settings (Null when there is no file: everything at its default)
 pub fn get() -> Arc<Value> {
     let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(cc) = c.as_ref() { if cc.checked.elapsed().as_millis() < 2000 { return cc.v.clone(); } }
+    // watched (agent::watch_settings reloads on every change): no look at the disk here, which is often the UI thread; a
+    // saturated disk (a big extraction) made that look take seconds, and the dock froze with it (2026-12-18)
+    if let Some(cc) = c.as_ref() { if WATCHED.load(Ordering::Relaxed) || cc.checked.elapsed().as_millis() < 2000 { return cc.v.clone(); } }
     let mtime = std::fs::metadata(path()).and_then(|m| m.modified()).ok();
     if let Some(cc) = c.as_mut() { if cc.mtime == mtime { cc.checked = Instant::now(); return cc.v.clone(); } }
     let v = Arc::new(std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()).unwrap_or(Value::Null));
@@ -23,6 +26,9 @@ pub fn get() -> Arc<Value> {
     v
 }
 /// forget the cache (the panel just wrote the file)
+/// the settings folder is watched from now on: `get` trusts its cache until `reload`
+pub fn watched() { WATCHED.store(true, Ordering::Relaxed); }
+static WATCHED: AtomicBool = AtomicBool::new(false);
 pub fn reload() { *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None; }
 
 pub fn flag(p: &str, d: bool) -> bool { get().pointer(p).and_then(Value::as_bool).unwrap_or(d) }

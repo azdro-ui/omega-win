@@ -342,21 +342,25 @@
         <li>Mostra os apps fixados e os abertos, com o indicador de janela aberta embaixo.</li>
         <li>Clique abre o app ou traz a janela dele. Cliques repetidos alternam entre as janelas do mesmo app, e a roda do mouse sobre o ícone também.</li>
         <li><kbd>Shift</kbd> + clique abre uma janela nova. <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + clique abre como administrador.</li>
-        <li>O botão direito abre o menu do app, com as listas de atalhos (jump lists).</li>
+        <li>O botão direito abre o menu do app, com as listas de atalhos (jump lists), no mesmo vidro do dock. As setas, <kbd>Enter</kbd> e <kbd>Esc</kbd> também funcionam nele.</li>
         <li>Parar o cursor sobre um app aberto mostra as prévias das janelas, com um X para fechar cada uma.</li>
-        <li><b>Contadores</b>: o número de mensagens não lidas aparece no canto do ícone, ou um ponto para “mensagem nova”. Eles vêm das notificações de contador do Windows, que os apps da Microsoft Store usam (WhatsApp, Teams, Outlook, Xbox). Os ícones sobrepostos de apps comuns, como o Discord, não chegam ao dock.</li>
+        <li><b>Contadores</b>: o número de mensagens não lidas aparece no canto do ícone, ou um ponto para “mensagem nova”. Eles vêm das notificações de contador do Windows (WhatsApp, Teams, Outlook, Xbox) e do ícone que apps comuns, como o Discord, põem na barra de tarefas.</li>
+        <li><b>Progresso</b>: um anel em volta do ícone mostra o andamento que o app informa ao Windows (downloads, cópias, exportações): azul andando, âmbar em pausa, vermelho com erro.</li>
         <li><kbd>Win</kbd> + <kbd>1</kbd> a <kbd>9</kbd> abre o app na posição correspondente. Fica desligado durante jogos.</li>
       </ul>
 
       <h3>Os outros itens</h3>
       <div class="card">
         <div class="row"><b>Iniciar</b><div>O logo do Windows, pintado no azul do Omega. Clique estica o próprio dock para cima num painel: busca (é só digitar; Enter abre, Esc limpa e depois fecha, setas navegam), apps sugeridos (os que você mais abre por ali), todos os apps e, embaixo, os Ajustes do Omega (a engrenagem), Explorador e energia (bloquear, suspender, reiniciar, desligar, sair; reiniciar, desligar e sair pedem para segurar). A tecla do Windows continua abrindo o menu Iniciar do Windows. O botão direito traz “Personalizar o Omega…”, “Restaurar a ordem da barra” e “Menu Iniciar do Windows”.</div></div>
-        <div class="row"><b>Música tocando</b><div>A capa do álbum do que está tocando. Clique traz o app que está tocando.</div></div>
+        <div class="row"><b>Música tocando</b><div>A capa do álbum do que está tocando. Clique abre o painel: barra de tempo, anterior, próxima e, com mais de um app tocando, a escolha de qual seguir. Clique no título traz o app.</div></div>
         <div class="row"><b>Ícones ocultos (^)</b><div>Os ícones da bandeja dos apps em segundo plano, num painel acima da pílula.</div></div>
-        <div class="row"><b>Rede, som, brilho</b><div>O estado de cada um. O som tem um painel com as saídas de áudio.</div></div>
+        <div class="row"><b>Rede, som, brilho</b><div>O estado de cada um. O som tem um painel com o volume de cada app, o do microfone e as saídas de áudio. Clique no ícone de uma linha para deixar mudo; a roda do mouse também ajusta. O mudo do microfone vale para todos os apps.</div></div>
         <div class="row"><b>Unidades</b><div>Pen drives e discos conectados.</div></div>
         <div class="row"><b>Ferramenta de Captura</b><div>Abre a captura de tela do Windows.</div></div>
         <div class="row"><b>Relógio</b><div>Hora e data. Clique abre as notificações.</div></div>
+        <div class="row"><b>Busca do Iniciar</b><div>A busca do painel responde ali mesmo: faz contas, acha arquivos pelo nome em todos os discos e roda comandos. Digite <b>&gt;</b> antes do comando e a resposta aparece no painel.</div></div>
+        <div class="row"><b>Notas na tela</b><div>Notas de vidro que flutuam sobre as janelas, com título, listas de tarefas, negrito e marca-texto. Digite <b>[]</b> para uma tarefa ou <b>-</b> para um marcador. Dois cliques no topo recolhem a nota. O botão direito no ícone mostra todas e recupera as apagadas nos últimos 30 dias. Ligue em Ajustes, Dock.</div></div>
+        <div class="row"><b>Prateleira</b><div>Largue arquivos nela, troque de pasta ou de programa e arraste todos juntos para onde quiser. Também compacta, converte e reduz imagens, copia e envia. Os originais nunca são alterados.</div></div>
         <div class="row"><b>Lixeira</b><div>Um cesto com líquido dentro: quanto mais lixo, mais alta a onda, que rola devagar o tempo todo. Clique abre. O botão direito esvazia (o Windows pede confirmação) e a onda escoa até sumir. Arquivos soltos sobre ela vão para a Lixeira.</div></div>
         <div class="row"><b>Área de trabalho</b><div>Mostra a área de trabalho.</div></div>
       </div>
@@ -448,7 +452,7 @@
       </ul>
 
       <h3>As políticas</h3>
-      <p>Cada política tem a sua chave no painel, e cada ação fica registrada. As seis primeiras vêm ligadas; a P7 é experimental e vem desligada.</p>
+      <p>Cada política tem a sua chave no painel, e cada ação fica registrada. Todas vêm ligadas, menos a P7, que é experimental.</p>
       <div class="card tablewrap">
         <table>
           <thead><tr><th>Política</th><th>O que faz</th><th>Padrão</th></tr></thead>
@@ -460,6 +464,7 @@
             <tr><td><span class="pol">P5</span>Modo Console</td><td>Congela os apps de fundo escolhidos enquanto um jogo está na frente. Veja <a href="#console">Modo Console</a>.</td><td><span class="on-tag">ligada</span></td></tr>
             <tr><td><span class="pol">P6</span>Compressão contínua</td><td>Comprime aos poucos, ao longo do dia, a memória fria de processos ociosos, e aprende por app quanto volta: quem puxa muito de volta é comprimido menos vezes, ou fica de fora por 2 horas. Só age com pouca memória disponível, nunca durante jogos, com a CPU ocupada ou com o disco paginando.</td><td><span class="on-tag">ligada</span></td></tr>
             <tr><td><span class="pol">P7</span>Teto de memória</td><td>Em vez de esvaziar um app ocioso, limita a memória física dele a uma fração (30% por padrão). O próprio Windows escolhe o que sai, então o que o app usa de verdade fica. O teto é solto na hora em que o app volta para a frente ou volta a trabalhar.</td><td><span class="off-tag">desligada</span></td></tr>
+            <tr><td><span class="pol">P8</span>Disco do jogo primeiro</td><td>Com um jogo na frente, os apps de fundo esperam a vez deles no disco. Com outro programa lendo sem parar, a leitura do jogo caiu de 9,2 para 0,4 ms num SSD SATA. Volta ao normal na hora em que você sai do jogo.</td><td><span class="on-tag">ligada</span></td></tr>
           </tbody>
         </table>
       </div>
@@ -571,7 +576,7 @@ omega-gpu.exe --rule gamebar-presence off</code></pre>
       <p><b>Para abrir</b>: clique no logo do Windows no dock e depois na engrenagem, ou botão direito no logo → <b>Personalizar o Omega…</b>. O painel do Iniciar vira os Ajustes, no estilo dos Ajustes do iPhone: uma lista de telas com ícones coloridos; cada uma entra pela direita, e Esc, o botão ‹ ou o botão Voltar do mouse voltam. Os valores são guardados e conferidos pelo motor de memória. Numa instalação <a href="#sodeck">Só o deck</a>, sem ele, o dock grava direto em <code>~/.omega/settings.json</code> e os Ajustes mostram só Dock e Baterias, com uma nota de como ter o resto. Um perfil de um clique (Jogo muito, Um pouco de tudo, Não jogo) fica no topo, e os ajustes técnicos aparecem em “Mostrar opções avançadas”.</p>
       <p><b>Avisos que não têm volta</b> (esvaziar a Lixeira, reiniciar, desligar, sair da conta, restaurar os padrões, desinstalar) não abrem caixa do Windows: o dock mostra uma cápsula e pede para <b>segurar</b> o botão. Na Lixeira, o líquido do cesto escoa enquanto você segura; soltou antes, ele volta e nada acontece. Esc, Cancelar ou um clique fora desistem.</p>
       <div class="card">
-        <div class="row"><b>Dock</b><div>Liga e desliga cada item da pílula (Lixeira, música, ícones ocultos, rede, som, brilho, unidades, Captura, relógio, baterias, Claude, área de trabalho). Ampliação dos ícones, esconder sobre janelas maximizadas, largura da borda que revela, prévias das janelas e o tempo até elas, contadores de notificação e <kbd>Win</kbd> + <kbd>1</kbd>…<kbd>9</kbd>. A pílula do Modo Omega, com um botão para tocá-la.</div></div>
+        <div class="row"><b>Dock</b><div>Liga e desliga cada item da pílula (Prateleira, Lixeira, música, ícones ocultos, rede, som, brilho, unidades, Captura, relógio, baterias, Claude, área de trabalho). Ampliação dos ícones, esconder sobre janelas maximizadas, largura da borda que revela, prévias das janelas e o tempo até elas, contadores de notificação e <kbd>Win</kbd> + <kbd>1</kbd>…<kbd>9</kbd>. A pílula do Modo Omega, com um botão para tocá-la.</div></div>
         <div class="row"><b>Baterias</b><div>Quantos anéis aparecem, o nível de bateria baixa e um nome para cada dispositivo.</div></div>
         <div class="row"><b>Memória</b><div>Os apps protegidos, escolhidos entre os abertos ou pelo nome (os que o Omega já protege aparecem com cadeado). As políticas P1 a P7, e os ajustes de tempo ocioso e do teto de memória.</div></div>
         <div class="row"><b>Modo Console</b><div>Ligar e desligar, o tempo de espera antes de congelar, a lista do que pode ser congelado e o botão Descongelar tudo.</div></div>

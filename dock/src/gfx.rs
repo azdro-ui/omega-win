@@ -113,6 +113,32 @@ impl Gfx {
         })
     }
 
+    /// A `w` x `h` px surface for pixel art (the mascots), shown scaled up with no smoothing: crisp pixels. Repainted
+    /// whole with `paint_pixels`, one upload per frame.
+    pub fn pixel_surface(&self, c: &Compositor, w: u32, h: u32) -> Result<(CompositionDrawingSurface, CompositionSurfaceBrush)> {
+        let surface = self.device.CreateDrawingSurface(Size { Width: w as f32, Height: h as f32 }, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied)?;
+        let b = c.CreateSurfaceBrushWithSurface(&surface)?;
+        b.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
+        b.SetStretch(CompositionStretch::Fill)?;
+        Ok((surface, b))
+    }
+    /// `argb` (one 0xAARRGGBB per pixel, row by row) into a surface from `pixel_surface`
+    pub fn paint_pixels(&self, surface: &CompositionDrawingSurface, argb: &[u32], w: u32, h: u32) -> Result<()> {
+        let mut px = Vec::with_capacity(argb.len() * 4);
+        for &c in argb {
+            let a = c >> 24;
+            let pm = |v: u32| ((v & 0xFF) * a / 255) as u8; // premultiplied
+            px.extend_from_slice(&[pm(c), pm(c >> 8), pm(c >> 16), a as u8]);
+        }
+        self.repaint(surface, w, h, |ctx, at| unsafe {
+            let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: pbgra(), dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+            let bmp = ctx.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(px.as_ptr() as _), w * 4, &props)?;
+            let dst = D2D_RECT_F { left: at.0, top: at.1, right: at.0 + w as f32, bottom: at.1 + h as f32 };
+            ctx.DrawBitmap(&bmp, Some(&dst), 1.0, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None);
+            Ok(())
+        })
+    }
+
     fn decode(&self, bytes: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
         unsafe {
             let stream = self.wic.CreateStream()?;
@@ -169,6 +195,18 @@ impl Gfx {
         })
     }
 
+    /// One line of a command's output, its columns lined up.
+    pub fn console(&self, c: &Compositor, w: u32, h: u32, s: f32, text: &str, color: Rgba) -> Result<CompositionSurfaceBrush> {
+        self.draw(c, w, h, |ctx, at| unsafe {
+            let f = self.dw.CreateTextFormat(w!("Consolas"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.0 * s, w!("pt-BR"))?;
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let b = ctx.CreateSolidColorBrush(&color.d2d(), None)?;
+            let r = D2D_RECT_F { left: at.0, top: at.1 + 1.0 * s, right: at.0 + w as f32, bottom: at.1 + h as f32 };
+            ctx.DrawText(&text.encode_utf16().collect::<Vec<u16>>(), &f, &r, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+            Ok(())
+        })
+    }
+
     /// `text` wrapped to `w` px (paragraphs: the Ajustes' explanations): the brush and its height in px.
     pub fn wrapped(&self, c: &Compositor, w: f32, s: f32, text: &str, size: f32, bold: bool, color: Rgba) -> Result<(CompositionSurfaceBrush, f32)> {
         let t: Vec<u16> = text.encode_utf16().collect();
@@ -186,6 +224,57 @@ impl Gfx {
             Ok(())
         })?;
         Ok((b, h))
+    }
+
+    /// `text` wrapped to `w` px in at most `lines` lines, the last one ending in "…" when it doesn't fit (a notification's
+    /// text on a card): the brush and its height in px.
+    pub fn para(&self, c: &Compositor, w: f32, s: f32, text: &str, size: f32, color: Rgba, lines: u32) -> Result<(CompositionSurfaceBrush, f32)> {
+        let t: Vec<u16> = text.split_whitespace().collect::<Vec<_>>().join(" ").encode_utf16().collect();
+        let f = self.format(size * s, false, DWRITE_TEXT_ALIGNMENT_LEADING)?;
+        let max_h = (size * s * 1.33 * lines as f32).ceil();
+        let layout = unsafe {
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            self.dw.CreateTextLayout(&t, &f, w.max(1.0), max_h)?
+        };
+        let mut m = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut m)? };
+        let h = (m.height.min(max_h) + 2.0 * s).ceil();
+        let b = self.draw(c, w.ceil() as u32, h as u32, |ctx, at| unsafe {
+            let br = ctx.CreateSolidColorBrush(&color.d2d(), None)?;
+            ctx.DrawTextLayout(D2D_POINT_2F { x: at.0, y: at.1 + 1.0 * s }, &layout, &br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            Ok(())
+        })?;
+        Ok((b, h))
+    }
+
+    /// A note's text laid out `w` px wide (notes.rs): wrapped, its lines' metrics and hit tests come from it.
+    pub fn note_layout(&self, text: &[u16], w: f32, size: f32) -> Result<IDWriteTextLayout> {
+        let f = self.format(size, false, DWRITE_TEXT_ALIGNMENT_LEADING)?;
+        unsafe {
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            f.SetTrimming(&DWRITE_TRIMMING::default(), None)?;
+            self.dw.CreateTextLayout(text, &f, w.max(1.0), 1.0e6)
+        }
+    }
+    /// A surface to repaint in place (a note's text), drawn smooth.
+    pub fn surface(&self, c: &Compositor, w: u32, h: u32) -> Result<(CompositionDrawingSurface, CompositionSurfaceBrush)> {
+        let surface = self.device.CreateDrawingSurface(Size { Width: w.max(1) as f32, Height: h.max(1) as f32 }, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied)?;
+        let b = c.CreateSurfaceBrushWithSurface(&surface)?;
+        b.SetStretch(CompositionStretch::None)?;
+        b.SetHorizontalAlignmentRatio(0.0)?;
+        b.SetVerticalAlignmentRatio(0.0)?;
+        Ok((surface, b))
+    }
+    /// `layout` into `surface`; `fx`: stretches in a colour of their own (start, length, colour; clear: not drawn).
+    pub fn paint_layout(&self, surface: &CompositionDrawingSurface, w: u32, h: u32, layout: &IDWriteTextLayout, fx: &[(u32, u32, Rgba)]) -> Result<()> {
+        self.repaint(surface, w.max(1), h.max(1), |ctx, at| unsafe {
+            let text = ctx.CreateSolidColorBrush(&TEXT.d2d(), None)?;
+            for &(start, length, color) in fx {
+                layout.SetDrawingEffect(&ctx.CreateSolidColorBrush(&color.d2d(), None)?, DWRITE_TEXT_RANGE { startPosition: start, length })?;
+            }
+            ctx.DrawTextLayout(D2D_POINT_2F { x: at.0, y: at.1 }, layout, &text, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            Ok(())
+        })
     }
 
     /// A battery chip: a 30 px ring filled to `level` in `color`, the device icon inside; no number (the user, 2026-12-07:
@@ -361,4 +450,5 @@ mod svg_tests {
         }
     }
 }
+
 

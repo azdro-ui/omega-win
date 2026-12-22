@@ -508,12 +508,14 @@ pub fn trash_empty_now() {
     if TRASH.load(Relaxed) == 1 { unsafe { let _ = SHEmptyRecycleBinW(HWND::default(), PCWSTR::null(), SHERB_NOCONFIRMATION); } }
     check_trash();
 }
-/// "trash <path>": a file or folder dropped on the bin goes to the Recycle Bin (recoverable), never deleted for good
-pub fn trash_path(path: &str) {
+/// "trash <path>\t<path>...": files and folders dropped on the bin go to the Recycle Bin (recoverable), in one go. Where
+/// there is no bin (a network drive, a huge file) Windows asks before deleting for good
+pub fn trash_paths(arg: &str) {
     use windows::Win32::UI::Shell::*;
-    if !std::path::Path::new(path).exists() { return; }
-    let from: Vec<u16> = path.encode_utf16().chain([0, 0]).collect();
-    let mut op = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT).0 as u16, ..Default::default() };
+    let mut from: Vec<u16> = arg.split('\t').filter(|p| std::path::Path::new(p).exists()).flat_map(|p| p.encode_utf16().chain([0])).collect();
+    if from.is_empty() { return; }
+    from.push(0);
+    let mut op = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_SILENT).0 as u16, ..Default::default() };
     unsafe { SHFileOperationW(&mut op); } // in use / cancelled: Windows shows its own error
     check_trash();
 }
@@ -888,11 +890,11 @@ pub fn prefs_get() {
 fn dock_keys() -> Vec<(&'static str, serde_json::Value)> {
     use serde_json::json;
     let on = ["/dock/show_trash", "/dock/show_media", "/dock/show_tray", "/dock/show_net", "/dock/show_volume", "/dock/show_brightness", "/dock/show_drives",
-        "/dock/show_capture", "/dock/show_clock", "/dock/show_batteries", "/dock/show_claude", "/dock/show_desktop", "/dock/badges", "/dock/autohide",
+        "/dock/show_capture", "/dock/show_clock", "/dock/show_batteries", "/dock/show_claude", "/dock/show_desktop", "/dock/show_shelf", "/dock/badges", "/dock/autohide",
         "/dock/previews", "/dock/win_numbers", "/dock/win_start", "/dock/pendencias", "/notify/low_battery"];
     let mut v: Vec<(&'static str, serde_json::Value)> = on.iter().map(|k| (*k, json!(true))).collect();
     v.extend([("/dock/magnify", json!(26)), ("/dock/hot_zone", json!(560)), ("/dock/preview_ms", json!(550)), ("/dock/battery_slots", json!(3)),
-        ("/dock/low_battery", json!(20)), ("/dock/omega_pill", json!(false)), ("/dock/aliases", json!({}))]);
+        ("/dock/low_battery", json!(20)), ("/dock/omega_pill", json!(false)), ("/dock/show_notes", json!(false)), ("/dock/aliases", json!({}))]);
     v
 }
 /// the memory engine was installed: the installer's record says so (an install from the repository, with no record, has it)

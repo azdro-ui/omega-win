@@ -46,7 +46,7 @@ impl IDropTarget_Impl for Target_Impl {
 }
 
 /// Paths in a CF_HDROP payload (Explorer's file drags).
-fn files(data: &IDataObject) -> Vec<String> {
+pub(crate) fn files(data: &IDataObject) -> Vec<String> {
     const CF_HDROP: u16 = 15;
     let fmt = FORMATETC { cfFormat: CF_HDROP, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
     let mut out = Vec::new();
@@ -54,7 +54,7 @@ fn files(data: &IDataObject) -> Vec<String> {
         let Ok(mut medium) = data.GetData(&fmt) else { return out };
         let drop = HDROP(medium.u.hGlobal.0);
         let n = DragQueryFileW(drop, u32::MAX, None);
-        for i in 0..n.min(200) {
+        for i in 0..n {
             let len = DragQueryFileW(drop, i, None) as usize;
             let mut buf = vec![0u16; len + 1];
             let got = DragQueryFileW(drop, i, Some(&mut buf)) as usize;

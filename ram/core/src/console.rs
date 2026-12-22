@@ -84,6 +84,7 @@ pub fn thaw_command() -> i32 {
     let _ = std::fs::write(skip_file(), fmt_s(now()));   // an alive engine stops freezing until this game closes
     let (a, b) = (thaw_journal(&frozen_file()), thaw_stragglers());
     crate::p7::recover(&crate::p7::journal());   // P7 caps too: the emergency exit undoes everything the engine holds
+    crate::p8::recover(&crate::p8::journal());
     run_task("Omega-Win Console OFF");
     let msg = format!("saída de emergência: {} processos do diário + {} encontrados congelados foram retomados; serviços religados", a, b);
     log(&format!("P5 {}", msg)); emit("warn", "Modo Console desligado", &format!("{} apps descongelados · serviços religados", a + b));
@@ -108,6 +109,7 @@ fn ws_of(pid: u32) -> i64 {
 unsafe extern "system" fn on_foreground(_: HANDLE, _: u32, hwnd: HWND, _: i32, _: i32, _: u32, _: u32) {
     let mut pid = 0; unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
     guard("P7 foco", || crate::p7::release_if_capped(pid));   // the app you switch to gets its memory back before it paints
+    guard("P8 foco", crate::p8::on_foreground);
     let g = GAME_PID.load(Ordering::SeqCst); if g == 0 || pid == g { return; }
     guard("P5 alt-tab", || con(|c| if !c.frozen.is_empty() && procs::fg_pid() != g { thaw(c, "saiu do jogo (alt-tab, na hora)"); }));
 }

@@ -1,5 +1,5 @@
 //! A tiny pixel-art canvas: frames are drawn at art resolution (one cell = one "pixel") and blown up by the compositor
-//! as a grid of compositor cells (anim::PixelGrid), so motion moves in whole pixels like hand-made sprite animation.
+//! as one small surface scaled up with no smoothing (anim::PixelGrid), so motion moves in whole pixels like hand-made sprite animation.
 //! Shared by the Claude mascot (clawd.rs) and the "Modo Omega" pill (omega.rs). 12 frames per second, and only while
 //! something is shown.
 

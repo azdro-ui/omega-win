@@ -2,9 +2,10 @@
 // member of Performance Log Users) and a sampler records the system 10x/s. A stutter (frame > 2.5x the median AND +20 ms) is
 // matched against what spiked in the same instant: disk reads, driver time (DPC/ISR), another process's CPU or hard faults —
 // or, with no outside culprit, the frame itself (CPU busy = shaders/loading, GPU busy = heavy scene). Periodic stutters are
-// reported with their period. Per-process data comes from the kernel snapshot: no handle on the game or its anti-cheat.
+// reported with their period. Only frames with the game in front count (2026-12-22): in the background Valorant caps itself at
+// ~30 FPS, and that read as stutters until the session closed. Per-process data comes from the kernel snapshot: no handle on the game or its anti-cheat.
 //   omega-ram.exe --perito <frames.csv>      analyse a recorded PresentMon capture
-//   omega-ram.exe --perito-live <app> <s>    smoke test against any app
+//   omega-ram.exe --perito-live <app> <s> [front]   smoke test against any app (front: only while it is in front)
 use crate::engine::*;
 use crate::ffi::*;
 use crate::procs;
@@ -32,6 +33,22 @@ impl Detector {
         self.win.push_back(ft); let i = self.sorted.partition_point(|x| *x < ft); self.sorted.insert(i, ft);
         if self.win.len() > 240 { let old = self.win.pop_front().unwrap(); if let Some(j) = self.sorted.iter().position(|x| *x == old) { self.sorted.remove(j); } }
         spike
+    }
+}
+/// When the game was in front, looked at 10x/s. Leaving and coming back have hitches of their own: they don't count either.
+#[derive(Default)]
+pub struct Focus { cuts: Vec<(f64, bool)>, last: f64, pub front_ms: f64 }
+const SETTLE_MS: f64 = 2000.0;
+impl Focus {
+    pub fn see(&mut self, t: f64, front: bool) {
+        if self.cuts.last().is_some_and(|c| c.1) != front { self.cuts.push((t, front)); }
+        if self.steady(t, t) { self.front_ms += t - self.last; }
+        self.last = t;
+    }
+    /// in front all the way from SETTLE_MS before `from` to `to`
+    pub fn steady(&self, from: f64, to: f64) -> bool {
+        let i = self.cuts.partition_point(|c| c.0 <= from - SETTLE_MS);
+        i > 0 && self.cuts[i - 1].1 && self.cuts.get(i).is_none_or(|c| c.0 > to)
     }
 }
 pub fn med(xs: impl Iterator<Item = f64>) -> f64 { let mut s: Vec<f64> = xs.collect(); s.sort_by(|a, b| a.total_cmp(b)); if s.is_empty() { 0.0 } else { s[s.len() / 2] } }
@@ -121,6 +138,7 @@ pub fn proc_totals() -> HashMap<String, (f64, f64)> {
 struct Per {
     det: Detector, cols: Option<[usize; 4]>, clock_offset: f64, frames: u64, pending: Vec<Stutter>, session: Vec<Stutter>,
     sys: Vec<SysSample>, procs: Vec<ProcSample>, last_t: Option<f64>, fts: Vec<f32>, drives: Drives, game: String, disk_hits: Vec<f64>, last_disk_force: Option<Instant>,
+    focus: Focus, any_focus: bool,   // any_focus: recorded captures and --perito-live, where focus is unknown or doesn't matter
 }
 static PER: Mutex<Option<Per>> = Mutex::new(None);
 static PM: Mutex<Option<Child>> = Mutex::new(None);
@@ -187,10 +205,11 @@ pub fn on_frame_line(line: &str, offline: bool) {
         let (cb, gb_) = (num(f[c[2]]).unwrap_or(0.0), num(f[c[3]]).unwrap_or(0.0));
         if ft >= 1000.0 { return; }   // a gap with no frames (alt-tab, minimized, loading) is not a stutter
         if !offline { p.clock_offset = p.clock_offset.min(now_ms - (cs + ft)); }   // lowest latency seen = best alignment
+        let t = cs + ft + if offline { 0.0 } else { p.clock_offset };
+        if !offline && !p.any_focus && !p.focus.steady(t - ft, t) { p.det = Detector::default(); return; }   // its pace out of focus is not its pace
         p.frames += 1;
         if p.frames > if offline { 120 } else { 600 } { p.fts.push(ft as f32); }   // benchmark: every frame after the loading seconds
         if p.det.feed(ft) && p.frames > if offline { 120 } else { 600 } {   // skip the loading seconds
-            let t = cs + ft + if offline { 0.0 } else { p.clock_offset };
             let merged = p.last_t.filter(|lt| t - lt < 250.0).and_then(|lt| p.pending.iter_mut().find(|x| x.t == lt));
             match merged {
                 Some(st) => { if ft > st.ms { st.ms = ft; st.cpu_busy = cb; st.gpu_busy = gb_; st.t = t; p.last_t = Some(t); } }
@@ -199,8 +218,10 @@ pub fn on_frame_line(line: &str, offline: bool) {
         }
     });
 }
+pub fn is_game(path: &str, game: &str) -> bool { let f = path.rsplit('\\').next().unwrap_or(""); eq_ic(f, game) || eq_ic(f, &format!("{}.exe", game)) }
 fn sampler_loop() {
     let q = Pdh::open(&[r"\Memory\Page Reads/sec", r"\PhysicalDisk(_Total)\Disk Read Bytes/sec", r"\Processor(_Total)\% DPC Time", r"\Processor(_Total)\% Interrupt Time", DISK_READS]);
+    let game = per(|p| p.game.clone()); let mut fg = (0, false);
     let mut prev: Option<HashMap<String, (f64, f64)>> = None; let mut prev_t = 0.0; let mut k = 0u64;
     while SAMPLER_ON.load(Ordering::SeqCst) {
         std::thread::sleep(std::time::Duration::from_millis(100)); q.collect(); let t = clock_ms();
@@ -220,7 +241,8 @@ fn sampler_loop() {
             }
             prev = Some(cur); prev_t = t;
         }
-        per(|p| { p.sys.push(smp); p.sys.retain(|x| x.t >= t - 15000.0); if let Some(s) = ps { p.procs.push(s); p.procs.retain(|x| x.t >= t - 15000.0); } });
+        let pid = procs::fg_pid(); if pid != fg.0 { fg = (pid, is_game(&procs::image_path(pid), &game)); }
+        per(|p| { p.focus.see(t, fg.1); p.sys.push(smp); p.sys.retain(|x| x.t >= t - 15000.0); if let Some(s) = ps { p.procs.push(s); p.procs.retain(|x| x.t >= t - 15000.0); } });
     }
 }
 /// stutters whose window is fully sampled (1 s later) get their verdict; `all` at session end
@@ -229,6 +251,7 @@ fn process_pending(p: &mut Per, all: bool) {
     let (due, keep): (Vec<Stutter>, Vec<Stutter>) = std::mem::take(&mut p.pending).into_iter().partition(|x| all || x.t + 1000.0 < now_ms);
     p.pending = keep;
     for mut st in due {
+        if !p.any_focus && !p.focus.steady(st.t - st.ms, st.t + 500.0) { continue; }   // the hitch of leaving the game
         let (k, t) = attribute_disks(attribute(st.t, st.ms, st.cpu_busy, st.gpu_busy, &p.game, &p.sys, &p.procs), st.t, st.ms, &p.sys, &p.drives); st.kind = k; st.text = t;
         // memory running short mid-game: 3 disk-read stutters in 5 min -> P1 compresses idle apps NOW
         if st.kind.starts_with("disco") || st.kind.starts_with("faltas:") {
@@ -245,15 +268,15 @@ fn process_pending(p: &mut Per, all: bool) {
 pub fn end_session() {
     if let Some(mut c) = PM.lock().unwrap().take() { let _ = c.kill(); let _ = c.wait(); }
     SAMPLER_ON.store(false, Ordering::SeqCst);
-    let (game, all, fts) = per(|p| { process_pending(p, true); (p.game.clone(), p.session.clone(), std::mem::take(&mut p.fts)) });
-    let (start, last) = *SESSION.lock().unwrap(); let m = mins(last, start);
+    let (game, all, fts, m) = per(|p| { process_pending(p, true); (p.game.clone(), p.session.clone(), std::mem::take(&mut p.fts), p.focus.front_ms / 60000.0) });
+    let start = SESSION.lock().unwrap().0;
     guard("cérebro", || crate::brain::finish(&game, &all.iter().map(|x| x.kind.clone()).collect::<Vec<_>>(), m));   // always releases what it contained
     if m < 3.0 && all.is_empty() { return; }   // a quick look at the game: nothing to say
     let title = if all.is_empty() { format!("{}: sessão lisa", game) } else { format!("{}: {} travada{} em {} min", game, all.len(), if all.len() == 1 { "" } else { "s" }, n(m, 0)) };
     let sub = summary(&all, m) + &fps_text(&fts);
     emit(if all.is_empty() { "info" } else { "warn" }, &title, &sub);
     act(now(), &format!("perito: {} · {}", title, sub));
-    let mut lines = vec![title, sub, format!("políticas: {}", policies_on()), String::new()];
+    let mut lines = vec![title, sub, format!("políticas: {}", policies_on()), "medidor: só com o jogo na frente".into(), String::new()];
     if let Some(t0) = all.first().map(|x| x.t) { lines.extend(all.iter().map(|x| format!("{:>8} s  {:>6} ms  {}", n((x.t - t0) / 1000.0, 1), n(x.ms, 0), x.text))); }
     let _ = std::fs::write(hf(&format!("stutter-{}-{}.txt", game, fmt_time(start, "yyyyMMdd-HHmm"))), lines.join("\r\n") + "\r\n");
 }
@@ -271,7 +294,7 @@ fn fps_text(fts: &[f32]) -> String {
 }
 /// which policies were on: what an A/B between sessions groups by
 pub fn policies_on() -> String {
-    ["p1", "p2", "p3", "p4", "p5", "p6", "p7"].iter().filter(|p| policy_on(p)).map(|p| p.to_uppercase()).collect::<Vec<_>>().join(" ")
+    ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"].iter().filter(|p| policy_on(p)).map(|p| p.to_uppercase()).collect::<Vec<_>>().join(" ")
 }
 pub fn summary(all: &[Stutter], m: f64) -> String {
     if all.is_empty() { return format!("nenhuma travada em {} min de jogo", n(m, 0)); }
@@ -296,13 +319,13 @@ pub fn sessions_json() -> String {
 }
 /// frames read and stutters found in a capture's text (self-test)
 pub fn analyse_text(name: &str, text: &str) -> (u64, usize) {
-    reset(name);
+    reset(name); per(|p| p.any_focus = true);
     for l in text.lines() { on_frame_line(l, true); }
     per(|p| { process_pending(p, true); (p.frames, p.session.len()) })
 }
 pub fn offline(csv: &str) -> i32 {
     let game = std::path::Path::new(csv).canonicalize().ok().and_then(|p| p.parent().and_then(|d| d.file_name()).map(|x| x.to_string_lossy().to_string())).unwrap_or_default();
-    reset(&game);
+    reset(&game); per(|p| p.any_focus = true);
     for l in std::fs::read_to_string(csv).unwrap_or_default().lines() { on_frame_line(l, true); }
     let (all, frames, median, fts) = per(|p| { process_pending(p, true); (p.session.clone(), p.frames, p.det.median(), p.fts.clone()) });
     println!("{}: {} quadros · mediana {} ms · {} travadas{}", game, frames, n(median, 1), all.len(), fps_text(&fts));
@@ -311,16 +334,17 @@ pub fn offline(csv: &str) -> i32 {
     for (k, v) in by { println!("  {}: {}", kind_label(&k), v); }
     0
 }
-pub fn live(app: &str, secs_: u64) -> i32 {
-    start_session(app); if PM.lock().unwrap().is_none() { println!("PresentMon não iniciou"); return 1; }
+/// `front`: count as in a game session, only while `app` is in front
+pub fn live(app: &str, secs_: u64, front: bool) -> i32 {
+    start_session(app); per(|p| p.any_focus = !front); if PM.lock().unwrap().is_none() { println!("PresentMon não iniciou"); return 1; }
     for _ in 0..secs_ { std::thread::sleep(std::time::Duration::from_secs(1)); per(|p| process_pending(p, false)); }
     if let Some(mut c) = PM.lock().unwrap().take() { let _ = c.kill(); }
     SAMPLER_ON.store(false, Ordering::SeqCst); std::thread::sleep(std::time::Duration::from_millis(300));
     per(|p| {
         process_pending(p, true);
-        let line = format!("{}: {} quadros em {} s · mediana {} ms · alinhamento {} ms · amostras do sistema {} (15 s) · retratos de processos {} ({} apps com CPU) · {} travadas{}",
+        let line = format!("{}: {} quadros em {} s · mediana {} ms · alinhamento {} ms · amostras do sistema {} (15 s) · retratos de processos {} ({} apps com CPU) · {} travadas{} · {} s na frente",
             app, p.frames, secs_, n(p.det.median(), 1), n(if p.clock_offset == f64::MAX { 0.0 } else { p.clock_offset }, 0), p.sys.len(), p.procs.len(),
-            p.procs.last().map(|x| x.cpu.len()).unwrap_or(0), p.session.len(), fps_text(&p.fts));
+            p.procs.last().map(|x| x.cpu.len()).unwrap_or(0), p.session.len(), fps_text(&p.fts), n(p.focus.front_ms / 1000.0, 1));
         println!("{}", line); log(&format!("perito-live: {}", line));   // also in the log: a run from a scheduled task has no console
         for s in p.session.iter().take(5) { println!("  {} ms · {}", n(s.ms, 0), s.text); }
     });

@@ -153,6 +153,7 @@ impl Engine {
         guard("guardas", || self.guards(&s));
         guard("perito", || crate::perito::tick(self, &s));
         guard("P5", || crate::console::tick(self, &s));   // before P4: thaw first, then rehydrate
+        guard("P8", || crate::p8::tick(&s, snap_tick));
         if snap_tick { guard("P6", || self.senpai_tick(&s)); }
         if snap_tick { guard("P4", || self.p4_tick(&s)); }
         if snap_tick { guard("vazamentos", || self.leak_watch(&s)); }

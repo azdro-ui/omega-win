@@ -5,7 +5,7 @@
 //!   - performance mode: a game in front switches Windows' animations/transparency off (saved first, restored after);
 //!   - the commands (activate, launch, menu + jump lists, pin, order, previews...);
 //!   - one "agent-ui" thread with a message loop: WinEvent hooks (out of context: nothing injected anywhere), the shell
-//!     hook (taskbar flash), device arrival, Win+1..9 (no hook at all while a game is in front), the DWM preview window.
+//!     hook (taskbar flash), device arrival, Win+1..9 (no hook at all while a game is in front).
 //! Process paths come from the kernel's record (NtQuerySystemInformation 0x58): no handle is opened on games/anti-cheat.
 use crate::agent::{now_ms, say, spawn, App, Msg, Wake, DEV_DUE};
 use std::cell::RefCell;
@@ -164,10 +164,124 @@ fn packaged_aumid(pid: u32, exe: &str) -> Option<String> {
     }
 }
 
+/// Whose sound process `pid` makes: its exe, its name, its icon's key. A web view's sound is the app's that shows it.
+pub fn sound_app(mut pid: u32) -> (String, String, String) {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut exe = dos_path(&image_path(pid));
+    if stem(&exe) == "msedgewebview2" {
+        let mut up = HashMap::new();
+        unsafe {
+            if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+                let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+                let mut ok = Process32FirstW(snap, &mut e).is_ok();
+                while ok { up.insert(e.th32ProcessID, e.th32ParentProcessID); ok = Process32NextW(snap, &mut e).is_ok(); }
+                let _ = CloseHandle(snap);
+            }
+        }
+        for _ in 0..4 {
+            let Some(p) = up.get(&pid) else { break };
+            let above = dos_path(&image_path(*p));
+            if above.is_empty() { break; }
+            (pid, exe) = (*p, above);
+            if stem(&exe) != "msedgewebview2" { break; }
+        }
+    }
+    if exe.is_empty() { return Default::default(); }
+    let id = packaged_aumid(pid, &exe);
+    let name = id.as_ref().and_then(|a| shell_name(&format!("shell:AppsFolder\\{a}"))).or_else(|| file_description(&exe)).unwrap_or_else(|| stem(&exe));
+    let icon = id.map_or_else(|| format!("@file:{exe}"), |a| format!("@{a}"));
+    (exe, name, icon)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Icon { pub w: u32, pub h: u32, pub px: Vec<u8> }
-/// the shell's 64 px icon of an exe, .lnk or shell:AppsFolder\<aumid>, alpha kept (premultiplied BGRA)
-pub fn icon(parsing: &str) -> Option<Icon> {
+/// the shell's 64 px icon of an exe, .lnk or shell:AppsFolder\<aumid>, alpha kept (premultiplied BGRA), from a helper
+/// process: the shell keeps every icon it hands out in its 256 px form in the asking process's own image cache, which
+/// stays for good (2026-12-18: 48 icons = 12 MB, half the dock's memory). The helper takes that cache with it when it ends.
+pub fn icon(parsing: &str) -> Option<Icon> { icon_helper::get(parsing).unwrap_or_else(|| icon_here(parsing)) }
+
+/// "omega-dock --icons": one parsing name per line on stdin, each answered on stdout as w, h (u32 LE) and w*h*4 bytes
+/// (w = 0: no icon); ends with stdin
+pub fn icons_main() -> i32 {
+    use std::io::{BufRead, Write};
+    use std::sync::atomic::AtomicU64;
+    com_init(true);
+    // it also ends on its own once unused a few seconds: never left waiting on a pipe nobody closes
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let t0 = Instant::now();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(500));
+        if t0.elapsed().as_millis() as u64 - LAST.load(Relaxed) > 6000 { std::process::exit(0); }
+    });
+    let mut out = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines().map_while(std::result::Result::ok) {
+        LAST.store(t0.elapsed().as_millis() as u64, Relaxed);
+        let i = icon_here(line.trim());
+        let (w, h, px) = i.map_or((0, 0, vec![]), |i| (i.w, i.h, i.px));
+        if out.write_all(&w.to_le_bytes()).and(out.write_all(&h.to_le_bytes())).and(out.write_all(&px)).and(out.flush()).is_err() { break; }
+    }
+    0
+}
+
+mod icon_helper {
+    use super::Icon;
+    use std::io::{BufReader, Read, Write};
+    use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    struct Helper { child: Child, tx: ChildStdin, rx: BufReader<ChildStdout>, used: Instant }
+    static H: Mutex<Option<Helper>> = Mutex::new(None);
+    /// a few seconds unused, it goes (a burst of icons, at start or as the Start panel opens, shares one)
+    const IDLE: Duration = Duration::from_secs(4);
+
+    fn start() -> Option<Helper> {
+        use std::os::windows::process::CommandExt;
+        let exe = std::env::current_exe().ok()?;
+        if !exe.file_stem().is_some_and(|n| n.eq_ignore_ascii_case("omega-dock")) { return None; } // tests: in process
+        let mut child = Command::new(exe).arg("--icons").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+            .creation_flags(0x0800_0000).spawn().ok()?; // CREATE_NO_WINDOW
+        let (tx, rx) = (child.stdin.take()?, BufReader::new(child.stdout.take()?));
+        // the reaper: ends the helper once idle
+        static REAPER: std::sync::Once = std::sync::Once::new();
+        REAPER.call_once(|| crate::agent::spawn("icon-reaper", || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let mut g = H.lock().unwrap_or_else(|e| e.into_inner());
+            // its stdin closed it ends; killed too, in case it is stuck in an icon (nothing waits on it here)
+            if g.as_ref().is_some_and(|h| h.used.elapsed() > IDLE) { if let Some(mut h) = g.take() { drop(h.tx); let _ = h.child.kill(); } }
+        }));
+        Some(Helper { child, tx, rx, used: Instant::now() })
+    }
+    fn ask(h: &mut Helper, parsing: &str) -> std::io::Result<Option<Icon>> {
+        writeln!(h.tx, "{}", parsing.replace(['\r', '\n'], " "))?;
+        h.tx.flush()?;
+        let mut head = [0u8; 8];
+        h.rx.read_exact(&mut head)?;
+        let (w, hh) = (u32::from_le_bytes(head[..4].try_into().unwrap()), u32::from_le_bytes(head[4..].try_into().unwrap()));
+        if w == 0 || hh == 0 { return Ok(None); }
+        if w > 1024 || hh > 1024 { return Err(std::io::ErrorKind::InvalidData.into()); }
+        let mut px = vec![0u8; (w * hh * 4) as usize];
+        h.rx.read_exact(&mut px)?;
+        Ok(Some(Icon { w, h: hh, px }))
+    }
+    /// None: no helper (it could not start, or died): the caller asks the shell itself
+    pub fn get(parsing: &str) -> Option<Option<Icon>> {
+        let mut g = H.lock().unwrap_or_else(|e| e.into_inner());
+        // a helper that ended on its own (unused) since: a new one, once
+        for _ in 0..2 {
+            if g.is_none() { *g = Some(start()?); }
+            let h = g.as_mut()?;
+            h.used = Instant::now();
+            match ask(h, parsing) {
+                Ok(i) => return Some(i),
+                Err(_) => { if let Some(mut h) = g.take() { let _ = h.child.kill(); } }
+            }
+        }
+        None
+    }
+}
+
+/// the icon, asked of the shell in this process
+fn icon_here(parsing: &str) -> Option<Icon> {
     unsafe {
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(&hs(parsing), None::<&IBindCtx>).ok()?;
         let hb = f.GetImage(SIZE { cx: 64, cy: 64 }, SIIGBF_BIGGERSIZEOK | SIIGBF_ICONONLY).ok()?;
@@ -427,7 +541,7 @@ pub fn shell_open(file: &str, params: Option<&str>, verb: Option<&str>) {
 }
 
 /// bring a window to the front (restored if minimized)
-fn focus(h: HWND) {
+pub fn focus(h: HWND) {
     unsafe {
         if IsIconic(h).as_bool() { let _ = ShowWindow(h, SW_RESTORE); }
         let fg = GetWindowThreadProcessId(GetForegroundWindow(), None);
@@ -498,15 +612,75 @@ pub fn set_order(arg: &str) {
     PINS_STALE.store(true, Relaxed);
     APPS_WAKE.set();
 }
-/// "dropopen <key>\t<path>": a file dropped on an icon opens with that app
+/// "dropopen <key>\t<path>\t<path>...": files dropped on an icon open with that app, all of them together
 pub fn drop_open(arg: &str) {
-    let Some((key, path)) = arg.split_once('\t') else { return };
-    if !Path::new(path).exists() { return; }
-    let Some(r) = app_ref(key) else { return };
-    match (&r.exe, &r.aumid) {
-        (Some(exe), None) => shell_open(exe, Some(&format!("\"{path}\"")), None),
-        _ => shell_open(path, None, None), // Store app: Windows picks its handler
+    let mut parts = arg.split('\t');
+    let Some(r) = parts.next().and_then(app_ref) else { return };
+    let mut paths: Vec<&str> = parts.filter(|p| Path::new(p).exists()).collect();
+    let id = r.aumid.as_ref().unwrap_or(&r.key);
+    if store_id(id) {
+        paths = store_open(id, &paths);
+    } else if let Some(exe) = r.exe.as_ref().filter(|e| !stem(e).eq_ignore_ascii_case("explorer")) {
+        for line in arg_lines(&paths, 32_000 - exe.len()) { shell_open(exe, Some(&line), None); }
+        return;
     }
+    // the Explorer, or files a Store app doesn't take: each opens with its own default app. Never a flood of windows:
+    // 15 is where the Explorer itself stops offering "Open"
+    if paths.len() > 15 { return crate::agent_sys::toast("São muitos arquivos de uma vez", "Este app não abre esse tipo de arquivo. Solte até 15 e cada um abre no app padrão dele."); }
+    for p in paths { shell_open(p, None, None); }
+}
+/// a Store app's id is "package!app"; a desktop app's own id (Opera, Discord) or an exe path is not
+fn store_id(id: &str) -> bool { id.contains('!') && !id.contains('\\') }
+/// Opens the files in a Store app as "Open with" does, all together; gives back the ones it doesn't take.
+fn store_open<'a>(id: &str, paths: &[&'a str]) -> Vec<&'a str> {
+    let mut by_ext: HashMap<String, Option<IAssocHandler>> = HashMap::new();
+    let (mut app, mut take, mut rest) = (None, vec![], vec![]);
+    for &p in paths {
+        let ext = Path::new(p).extension().filter(|_| Path::new(p).is_file()).map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        match by_ext.entry(ext).or_insert_with_key(|e| open_with(e, id)) {
+            Some(h) => { app.get_or_insert(h.clone()); take.push(p); }
+            None => rest.push(p),
+        }
+    }
+    let open = |h: &IAssocHandler| -> Result<()> {
+        unsafe {
+            let pidls: Vec<_> = take.iter().map(|p| ILCreateFromPathW(&hs(p))).filter(|p| !p.is_null()).collect();
+            let items = SHCreateShellItemArrayFromIDLists(&pidls.iter().map(|p| *p as *const _).collect::<Vec<_>>());
+            for p in pidls { ILFree(Some(p)); }
+            h.Invoke(&items?.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject)?)
+        }
+    };
+    if app.is_some_and(|h| open(&h).is_err()) { return paths.to_vec(); }
+    rest
+}
+/// the "Open with" entry of this Store app for an extension, if it has one
+fn open_with(ext: &str, id: &str) -> Option<IAssocHandler> {
+    if ext.is_empty() { return None; }
+    unsafe {
+        let en = SHAssocEnumHandlers(&hs(&format!(".{ext}")), ASSOC_FILTER_NONE).ok()?;
+        loop {
+            let (mut got, mut n) = ([None], 0u32);
+            if en.Next(&mut got, Some(&mut n)).is_err() || n == 0 { return None; }
+            let h: IAssocHandler = got[0].take()?;
+            let Ok(p) = h.cast::<IObjectWithAppUserModelID>().and_then(|o| o.GetAppID()) else { continue };
+            let same = p.to_string().is_ok_and(|a| a.eq_ignore_ascii_case(id));
+            CoTaskMemFree(Some(p.0 as _));
+            if same { return Some(h); }
+        }
+    }
+}
+/// The paths, quoted, in as few argument lines as fit in `max` characters each: past Windows' 32,767 for the whole command
+/// line nothing opens at all.
+fn arg_lines(paths: &[&str], max: usize) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for p in paths {
+        let q = format!("\"{p}{}\"", if p.ends_with('\\') { "\\" } else { "" }); // D:\ : its backslash would escape the quote
+        match out.last_mut() {
+            Some(l) if l.len() + 1 + q.len() <= max => { l.push(' '); l.push_str(&q); }
+            _ => out.push(q),
+        }
+    }
+    out
 }
 pub fn win_key(k: u8) {
     unsafe {
@@ -568,16 +742,13 @@ pub fn power(what: &str) {
         _ => {}
     }
 }
-/// "mediaapp": the app behind the media session (the dock's album art) comes to the front
-pub fn media_app() {
-    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as M;
-    let Some(id) = M::RequestAsync().and_then(|op| op.get()).and_then(|m| m.GetCurrentSession()).and_then(|s| s.SourceAppUserModelId()).ok().map(|s| s.to_string()) else { return };
-    if id.is_empty() { return; }
+/// "mediaapp <AUMID>": the app behind a media session (the media panel's title) comes to the front
+pub fn media_app(id: &str) {
     let lower = id.to_lowercase();
     let bare = lower.strip_suffix(".exe").unwrap_or(&lower).to_string();
     let hit = st().refs.values().find(|r| {
         !r.wins.is_empty()
-            && (r.aumid.as_ref().is_some_and(|a| a.eq_ignore_ascii_case(&id)) || r.exe.as_ref().is_some_and(|e| { let e = stem(e).to_lowercase(); e == bare || bare.contains(&e) }))
+            && (r.aumid.as_ref().is_some_and(|a| a.eq_ignore_ascii_case(id)) || r.exe.as_ref().is_some_and(|e| { let e = stem(e).to_lowercase(); e == bare || bare.contains(&e) }))
     }).map(|r| r.wins[0]);
     match hit {
         Some(h) => focus(hw(h)),
@@ -898,7 +1069,7 @@ pub fn perf_restore() {
     let _ = std::fs::remove_file(&f); // only after a restore: a bad read keeps the values for a retry
 }
 
-// ---------- the agent-ui thread: hooks, shell hook, devices, Win+1..9, previews ----------
+// ---------- the agent-ui thread: hooks, shell hook, devices, Win+1..9 ----------
 
 pub fn start() {
     spawn("agent-apps", apps_loop);
@@ -908,10 +1079,7 @@ pub fn start() {
 
 static SHELLHOOK: AtomicU32 = AtomicU32::new(0);
 static KB_HOOK: AtomicIsize = AtomicIsize::new(0);
-static PREVIEW: AtomicIsize = AtomicIsize::new(0);
 const T_HOOKS: usize = 1;
-const T_HIDE: usize = 2;
-const WM_PREVIEW: u32 = WM_APP + 1;
 
 /// window events instead of polling: show / uncloak / foreground / restore / move-end can bring a new window in; anything
 /// else (destroy, hide, rename, move, cloak, minimize) only matters for a window the dock already lists
@@ -1007,11 +1175,6 @@ fn ui_loop() {
         let Ok(inst) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(hook_wnd), hInstance: inst.into(), lpszClassName: w!("OmegaAgentHook"), ..Default::default() };
         RegisterClassW(&wc);
-        let pc = WNDCLASSW {
-            lpfnWndProc: Some(preview_wnd), hInstance: inst.into(), lpszClassName: w!("OmegaPreview"),
-            hbrBackground: CreateSolidBrush(COLORREF(0x00141212)), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default()
-        };
-        RegisterClassW(&pc);
         // a hidden top-level window: the shell hook needs one (a message-only window gets no shell messages)
         let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("OmegaAgentHook"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, HINSTANCE(inst.0), None) else { return };
         SHELLHOOK.store(RegisterWindowMessageW(w!("SHELLHOOK")), Relaxed);
@@ -1024,12 +1187,6 @@ fn ui_loop() {
         for (a, b) in [(0x3, 0x3), (0xA, 0xB), (0x16, 0x17), (0x8001, 0x8003), (0x800B, 0x800C), (0x8017, 0x8018)] {
             SetWinEventHook(a, b, None, Some(win_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
-        let s = GetDpiForSystemSafe();
-        if let Ok(p) = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("OmegaPreview"), w!(""), WS_POPUP, 0, 0, 10, 10, None, None, HINSTANCE(inst.0), None) {
-            PREVIEW.store(p.0 as isize, Relaxed);
-            PV.lock().unwrap_or_else(|e| e.into_inner()).scale = s;
-            SetTimer(p, T_HIDE, 120, None);
-        }
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&m);
@@ -1037,173 +1194,6 @@ fn ui_loop() {
         }
     }
 }
-#[allow(non_snake_case)]
-fn GetDpiForSystemSafe() -> f32 { unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() as f32 / 96.0 } }
-
-// ---- live window previews: DWM thumbnails (the taskbar's own technique) in a small window above the icon
-//   "preview <key> <x> <y>" (physical px: icon centre, top of the pill) / "preview -" to hide
-#[derive(Default)]
-struct Preview { key: Option<String>, thumbs: Vec<isize>, hits: Vec<(RECT, i64)>, titles: Vec<String>, hide_at: Option<Instant>, scale: f32, tracking: bool, close_hot: Option<usize> }
-static PV: LazyLock<Mutex<Preview>> = LazyLock::new(Default::default);
-enum PvReq { Show { key: String, wins: Vec<i64>, names: Vec<String>, x: i32, y: i32 }, Hide }
-static PV_REQ: Mutex<Option<PvReq>> = Mutex::new(None);
-
-/// previews on screen: the dock stays up while they are looked at
-pub fn preview_visible() -> bool {
-    let p = PREVIEW.load(Relaxed);
-    p != 0 && unsafe { IsWindowVisible(HWND(p as *mut c_void)) }.as_bool()
-}
-pub fn preview_cmd(arg: &str) {
-    let req = if arg == "-" {
-        PvReq::Hide
-    } else {
-        let mut it = arg.rsplitn(3, ' ');
-        let (Some(y), Some(x), Some(key)) = (it.next().and_then(|v| v.parse().ok()), it.next().and_then(|v| v.parse().ok()), it.next()) else { return };
-        let Some(r) = app_ref(key) else { return };
-        if r.wins.is_empty() || GAME.load(Relaxed) { return; }
-        let names = r.wins.iter().map(|&h| title_of(hw(h))).collect();
-        PvReq::Show { key: key.to_string(), wins: r.wins, names, x, y }
-    };
-    *PV_REQ.lock().unwrap_or_else(|e| e.into_inner()) = Some(req);
-    let p = PREVIEW.load(Relaxed);
-    if p != 0 { unsafe { let _ = PostMessageW(HWND(p as *mut c_void), WM_PREVIEW, WPARAM(0), LPARAM(0)); } }
-}
-fn close_box(t: &RECT, s: f32) -> RECT { let k = |v: f32| (v * s) as i32; RECT { left: t.right - k(20.0), top: t.top + k(1.0), right: t.right - k(2.0), bottom: t.top + k(19.0) } }
-fn inside(r: &RECT, x: i32, y: i32) -> bool { x >= r.left && x < r.right && y >= r.top && y < r.bottom }
-fn hide_now(h: HWND, p: &mut Preview) {
-    for t in p.thumbs.drain(..) { unsafe { let _ = DwmUnregisterThumbnail(t); } }
-    p.hits.clear();
-    p.key = None;
-    p.hide_at = None;
-    p.close_hot = None;
-    unsafe { let _ = ShowWindow(h, SW_HIDE); }
-}
-fn show_for(h: HWND, p: &mut Preview, key: String, wins: Vec<i64>, names: Vec<String>, cx: i32, top: i32) {
-    p.hide_at = None;
-    if p.key.as_deref() == Some(key.as_str()) && unsafe { IsWindowVisible(h) }.as_bool() { return; }
-    for t in p.thumbs.drain(..) { unsafe { let _ = DwmUnregisterThumbnail(t); } }
-    p.hits.clear();
-    p.titles.clear();
-    p.key = Some(key);
-    let s = p.scale.max(1.0);
-    let k = |v: f32| (v * s).round() as i32;
-    let (tw_max, th_max, pad, title_h) = (k(232.0), k(140.0), k(10.0), k(22.0));
-    let n = wins.len().min(4) as i32;
-    let (width, height) = (pad + n * (tw_max + pad), pad + title_h + th_max + pad);
-    unsafe {
-        let _ = SetWindowPos(h, HWND_TOPMOST, (cx - width / 2).max(0), top - height - k(10.0), width, height, SWP_NOACTIVATE);
-        SetWindowRgn(h, CreateRoundRectRgn(0, 0, width + 1, height + 1, k(22.0), k(22.0)), true);
-        for i in 0..n {
-            let src = hw(wins[i as usize]);
-            let Ok(th) = DwmRegisterThumbnail(h, src) else { continue };
-            let sz = DwmQueryThumbnailSourceSize(th).unwrap_or(SIZE { cx: 1, cy: 1 });
-            let f = (tw_max as f32 / sz.cx.max(1) as f32).min(th_max as f32 / sz.cy.max(1) as f32);
-            let (tw, tht) = ((sz.cx as f32 * f) as i32, (sz.cy as f32 * f) as i32);
-            let (x0, y0) = (pad + i * (tw_max + pad) + (tw_max - tw) / 2, pad + title_h + (th_max - tht) / 2);
-            let props = DWM_THUMBNAIL_PROPERTIES {
-                dwFlags: 0x1 | 0x4 | 0x8 | 0x10, rcDestination: RECT { left: x0, top: y0, right: x0 + tw, bottom: y0 + tht },
-                opacity: 255, fVisible: TRUE, fSourceClientAreaOnly: FALSE, ..Default::default()
-            };
-            let _ = DwmUpdateThumbnailProperties(th, &props);
-            p.thumbs.push(th);
-            p.hits.push((RECT { left: pad + i * (tw_max + pad), top: pad, right: pad + i * (tw_max + pad) + tw_max, bottom: pad + title_h + th_max }, wins[i as usize]));
-            p.titles.push(names.get(i as usize).cloned().unwrap_or_default());
-        }
-        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
-        let _ = InvalidateRect(h, None, true);
-    }
-}
-unsafe extern "system" fn preview_wnd(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    // SetWindowPos/ShowWindow/BeginPaint below send messages straight back into this procedure: those nested calls find
-    // the state already held (by this same thread) and go to DefWindowProc. Blocking on it here hung this thread and,
-    // through PV_REQ, the command thread with it (2026-12-07: no dock icon reacted to clicks).
-    let mut p = match PV.try_lock() {
-        Ok(p) => p,
-        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => return unsafe { DefWindowProcW(h, msg, wp, lp) },
-    };
-    let (x, y) = ((lp.0 & 0xffff) as i16 as i32, ((lp.0 >> 16) & 0xffff) as i16 as i32);
-    unsafe {
-        match msg {
-            WM_PREVIEW => match { let req = PV_REQ.lock().unwrap_or_else(|e| e.into_inner()).take(); req } {
-                Some(PvReq::Show { key, wins, names, x, y }) => show_for(h, &mut p, key, wins, names, x, y),
-                Some(PvReq::Hide) => p.hide_at = Some(Instant::now() + Duration::from_millis(300)),
-                None => {}
-            },
-            WM_TIMER if wp.0 == T_HIDE => {
-                let mut c = POINT::default();
-                let mut r = RECT::default();
-                let over = GetCursorPos(&mut c).is_ok() && GetWindowRect(h, &mut r).is_ok() && inside(&r, c.x, c.y);
-                if IsWindowVisible(h).as_bool() && p.hide_at.is_some_and(|t| Instant::now() > t) && !over { hide_now(h, &mut p); }
-            }
-            WM_MOUSEMOVE => {
-                if !p.tracking {
-                    p.tracking = true;
-                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
-                    let _ = TrackMouseEvent(&mut t);
-                }
-                let s = p.scale.max(1.0);
-                let hot = p.hits.iter().position(|(r, _)| inside(&close_box(r, s), x, y));
-                if hot != p.close_hot { p.close_hot = hot; let _ = InvalidateRect(h, None, true); }
-            }
-            0x02A3 => {
-                p.tracking = false;
-                p.hide_at = Some(Instant::now() + Duration::from_millis(250));
-                if p.close_hot.take().is_some() { let _ = InvalidateRect(h, None, true); }
-            }
-            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
-            WM_LBUTTONUP => {
-                // the X on a preview closes that window (WM_CLOSE: the app may still ask to save); elsewhere brings it front
-                let s = p.scale.max(1.0);
-                let target = p.hits.iter().find(|(r, _)| inside(&close_box(r, s), x, y)).map(|t| (t.1, true))
-                    .or_else(|| p.hits.iter().find(|(r, _)| inside(r, x, y)).map(|t| (t.1, false)));
-                if let Some((win, close)) = target {
-                    hide_now(h, &mut p);
-                    drop(p);
-                    if close { let _ = PostMessageW(hw(win), WM_CLOSE, WPARAM(0), LPARAM(0)); } else { activate(&win.to_string(), true); }
-                }
-            }
-            WM_PAINT => {
-                let mut ps = PAINTSTRUCT::default();
-                let dc = BeginPaint(h, &mut ps);
-                let s = p.scale.max(1.0);
-                let font = CreateFontW(-(12.0 * s) as i32, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 5, 0, w!("Segoe UI Variable Text"));
-                let old = SelectObject(dc, HGDIOBJ(font.0));
-                SetBkMode(dc, TRANSPARENT);
-                SetTextColor(dc, COLORREF(0x00F0EBEB));
-                for (i, (r, _)) in p.hits.iter().enumerate() {
-                    // the close button: an X drawn with lines (the "✕" glyph isn't in Segoe UI, it came out as nothing),
-                    // on Windows' red under the cursor
-                    let cb = close_box(r, s);
-                    let hot = p.close_hot == Some(i);
-                    let rg = CreateRoundRectRgn(cb.left, cb.top, cb.right + 1, cb.bottom + 1, (6.0 * s) as i32, (6.0 * s) as i32);
-                    let br = CreateSolidBrush(if hot { COLORREF(0x001C2BC4) } else { COLORREF(0x00302D2D) }); // #C42B1C / #2D2D30
-                    let _ = FillRgn(dc, rg, br);
-                    let _ = DeleteObject(HGDIOBJ(br.0));
-                    let _ = DeleteObject(HGDIOBJ(rg.0));
-                    let pen = CreatePen(PS_SOLID, (1.4 * s).round().max(1.0) as i32, if hot { COLORREF(0x00FFFFFF) } else { COLORREF(0x00D8D4D4) });
-                    let old_pen = SelectObject(dc, HGDIOBJ(pen.0));
-                    let (cx, cy, k) = ((cb.left + cb.right) / 2, (cb.top + cb.bottom) / 2, (4.0 * s) as i32);
-                    let _ = MoveToEx(dc, cx - k, cy - k, None);
-                    let _ = LineTo(dc, cx + k + 1, cy + k + 1);
-                    let _ = MoveToEx(dc, cx + k, cy - k, None);
-                    let _ = LineTo(dc, cx - k - 1, cy + k + 1);
-                    SelectObject(dc, old_pen);
-                    let _ = DeleteObject(HGDIOBJ(pen.0));
-                    let mut tr = RECT { left: r.left + (2.0 * s) as i32, top: r.top, right: r.right - (26.0 * s) as i32, bottom: r.top + (18.0 * s) as i32 };
-                    let mut t: Vec<u16> = p.titles.get(i).map(|t| t.encode_utf16().collect()).unwrap_or_default();
-                    DrawTextW(dc, &mut t, &mut tr, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-                }
-                SelectObject(dc, old);
-                let _ = DeleteObject(HGDIOBJ(font.0));
-                let _ = EndPaint(h, &ps);
-            }
-            _ => { drop(p); return DefWindowProcW(h, msg, wp, lp); }
-        }
-    }
-    LRESULT(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1226,6 +1216,29 @@ mod tests {
         let p = |n: &str| Pin { key: n.into(), name: n.into(), lnk: format!(r"c:\pins\{n}.lnk"), target: None };
         let o = ordered(vec![p("a"), p("b"), p("c"), p("d")], &["c.lnk".into(), "a.lnk".into()]);
         assert_eq!(o.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["c", "a", "b", "d"]);
+    }
+    #[test]
+    fn dropped_files_go_together() {
+        assert_eq!(arg_lines(&[r"C:\a b.jpg", r"D:\", r"C:\c.jpg"], 100), [r#""C:\a b.jpg" "D:\\" "C:\c.jpg""#]);
+        assert_eq!(arg_lines(&["1234", "5678", "9"], 13), [r#""1234" "5678""#, r#""9""#], "too long for one line: the rest in another");
+        assert!(store_id("Microsoft.Paint_8wekyb3d8bbwe!App"));
+        assert!(!store_id("OperaSoftware.OperaGXWebBrowser.1739574844"), "a desktop app that names itself");
+        assert!(!store_id(r"c:\oi!\app.exe"));
+    }
+    /// OMEGA_DROP=a text file with "<exe, Store id or trash>\t<file>\t<file>...": what a drop does, without the mouse
+    #[test]
+    #[ignore]
+    fn live_drop() {
+        com_init(true);
+        let arg = std::fs::read_to_string(std::env::var("OMEGA_DROP").unwrap()).unwrap();
+        let key = arg.split('\t').next().unwrap().to_string();
+        if let Some(files) = arg.strip_prefix("trash\t") { return crate::agent_sys::trash_paths(files); }
+        let exe = key.contains('\\').then(|| key.clone());
+        // an exe comes as Opera does while open: with an id of its own
+        let aumid = Some(if exe.is_some() { "Empresa.App.123".into() } else { key.clone() });
+        st().refs.insert(key.clone(), AppRef { key, exe, aumid, ..Default::default() });
+        drop_open(&arg);
+        std::thread::sleep(Duration::from_secs(2));
     }
     #[test]
     fn merge_like_tray_js() {

@@ -46,6 +46,14 @@ pub enum Msg {
     Menu { key: String, tasks: Vec<(String, String)>, pinned: bool, wins: usize, can_pin: bool },
     /// the Recycle Bin: how many items, how many bytes
     Trash { items: i64, bytes: i64 },
+    /// the Start panel's files for `q` (answers.rs); `listing`: the disks are being listed for the first time
+    Files { q: String, found: Vec<(String, bool)>, listing: bool },
+    /// the disks were listed again
+    Listed,
+    /// what a command typed in the Start panel said, and its exit code once it is over
+    Ran { id: u32, lines: Vec<String>, code: Option<i32> },
+    /// the shelf's files: still there, zipped, converted (shelf.rs)
+    Shelf(crate::shelf::News),
     /// the Omega settings (omega-ram's /api/prefs), the open apps (/api/state) and the update status, as JSON text
     Prefs { prefs: String, state: String, update: String },
     /// a settings write ("prefs", "policy", "gpu", "habits", "action ...") went through or not
@@ -67,6 +75,8 @@ pub enum Msg {
     AllApps(Vec<(String, String)>),
     /// what Claude Code is doing (claude.rs); None = nothing
     Claude(Option<crate::claude::Status>),
+    /// Claude asking you (claude.rs), oldest first
+    ClaudeAsks(Vec<crate::claude::Ask>),
     /// a game came to the front: the "Modo Omega" pill (anim.rs)
     Omega,
     /// settings.json changed (the customization panel saved)
@@ -79,9 +89,14 @@ pub enum Msg {
     StartKey,
     /// browser downloads in progress (pendencias.rs)
     Downloads(Vec<crate::pendencias::Dl>),
+    /// what an app's window shows on its taskbar button (taskband.rs): its progress, its overlay icon (premultiplied BGRA)
+    Progress { win: i64, now: crate::taskband::Progress },
+    Overlay { win: i64, icon: Option<(u32, u32, Vec<u8>)> },
 }
 
 static OUT: OnceLock<(Mutex<Sender<Msg>>, fn())> = OnceLock::new();
+/// where say() goes: set before the tray spy starts, whose messages may come before the agent does
+pub fn listen(tx: Sender<Msg>, wake: fn()) { let _ = OUT.set((Mutex::new(tx), wake)); }
 /// one message to the dock (its UI thread is woken)
 pub fn say(m: Msg) {
     if let Some((tx, wake)) = OUT.get() {
@@ -114,7 +129,7 @@ pub struct Agent { cmds: Sender<String> }
 impl Agent {
     /// Starts every watcher; messages go to `tx`, then `wake` posts to the dock's UI thread.
     pub fn start(tx: Sender<Msg>, wake: fn()) -> Agent {
-        let _ = OUT.set((Mutex::new(tx), wake));
+        listen(tx, wake);
         now_ms();
         crate::agent_win::start();
         crate::claude::watch();
@@ -147,12 +162,14 @@ fn watch_settings() {
         let Ok(h) = FindFirstChangeNotificationW(&windows::core::HSTRING::from(dir.to_string_lossy().as_ref()), false, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME) else { return };
         let stamp = || std::fs::metadata(crate::settings::path()).and_then(|m| m.modified()).ok();
         let mut last = stamp();
+        crate::settings::watched();
         say(Msg::Settings); // the values in force at start (hot zone, magnification)
         loop {
             if WaitForSingleObject(h, u32::MAX) == WAIT_OBJECT_0 {
                 std::thread::sleep(Duration::from_millis(60));
                 let now = stamp();
-                if now != last { last = now; crate::settings::reload(); say(Msg::Settings); }
+                // read here, off the UI thread, before the dock asks
+                if now != last { last = now; crate::settings::reload(); let _ = crate::settings::get(); say(Msg::Settings); }
                 if FindNextChangeNotification(h).is_err() { return; }
             }
         }
@@ -204,7 +221,6 @@ pub fn run(cmd: &str) {
         "notif" => w::win_key(0x4E),
         "showdesktop" => w::win_key(0x44),
         "startmenu" => w::start_menu(),
-        "mediaapp" => w::media_app(),
         "habitundo" => s::habit_undo(),
         "trashopen" => w::shell_open("explorer.exe", Some("shell:RecycleBinFolder"), None),
         "trashempty" => s::trash_empty(),
@@ -230,18 +246,20 @@ pub fn run(cmd: &str) {
             else if let Some(a) = arg(cmd, "pin", 500) { w::pin_app(a, true) }
             else if let Some(a) = arg(cmd, "unpin", 500) { w::pin_app(a, false) }
             else if let Some(a) = arg(cmd, "order", 400) { w::set_order(a) }
-            else if let Some(a) = arg(cmd, "dropopen", 2000) { w::drop_open(a) }
-            else if let Some(a) = arg(cmd, "preview", 600) { w::preview_cmd(a) }
+            else if let Some(a) = arg(cmd, "dropopen", usize::MAX) { w::drop_open(a) }
             else if let Some(a) = arg(cmd, "appicon", 2000) { w::app_icon(a) }
+            else if let Some(a) = arg(cmd, "mediaapp", 500) { w::media_app(a) }
             else if let Some(a) = arg(cmd, "openapp", 2000) { w::shell_open(&format!("shell:AppsFolder\\{a}"), None, None) }
             // the Start panel (2026-12-17): a file's icon (recent files), any file, URI or search to open, an app as admin
             else if let Some(a) = arg(cmd, "fileicon", 2000) { w::file_icon(a) }
             else if let Some(a) = arg(cmd, "shellopen", 4000) { w::shell_open(a, None, None) }
+            else if let Some(a) = arg(cmd, "showfile", 4000) { w::shell_open("explorer.exe", Some(&format!("/select,\"{a}\"")), None) }
+            else if let Some(a) = arg(cmd, "openwith", 4000) { let (f, p) = a.split_once('\t').unwrap_or((a, "")); w::shell_open(f, Some(p), None) }
             else if let Some(a) = arg(cmd, "runapp", 2000) { w::shell_open(&format!("shell:AppsFolder\\{a}"), None, Some("runas")) }
             else if let Some(a) = arg(cmd, "power", 20) { w::power(a) }
             else if let Some(a) = arg(cmd, "brightness", 20) { s::brightness_cmd(a) }
             else if let Some(a) = arg(cmd, "audioout", 200) { s::set_audio_output(a); }
-            else if let Some(a) = arg(cmd, "trash", 2000) { s::trash_path(a) }
+            else if let Some(a) = arg(cmd, "trash", usize::MAX) { s::trash_paths(a) }
             else if let Some(a) = arg(cmd, "toast", 500) { let (t, b) = a.split_once('\t').unwrap_or((a, "")); s::toast(t, b) }
             else if let Some(l) = arg(cmd, "eject", 8).and_then(letter) { s::eject(l) }
             else if let Some(l) = arg(cmd, "opendrive", 12).and_then(letter) { s::open_drive(l) }

@@ -96,7 +96,7 @@ pub fn policy_on(p: &str) -> bool {
     if let Ok(t) = fs::read_to_string(hf("policies.txt")) {
         for l in t.lines() { if l.starts_with(&format!("{}=", p)) { return l.ends_with("=on"); } }
     }
-    matches!(p, "p1" | "p2" | "p3" | "p4" | "p5" | "p6")
+    matches!(p, "p1" | "p2" | "p3" | "p4" | "p5" | "p6" | "p8")
 }
 pub fn set_policy(p: &str, on: bool) {
     let f = hf("policies.txt");

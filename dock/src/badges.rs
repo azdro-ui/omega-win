@@ -5,8 +5,7 @@
 //! run time: no new dependency, no C compiler); the folder's change notification triggers a re-read, nothing polls.
 //! The same rows of Type 'toast' are the notifications still waiting in the Action Center (dismissed ones are deleted):
 //! the dock lists the last day's per app when you rest on its icon (pendencias.rs).
-//! shortcut: desktop apps' overlay icons (ITaskbarList3::SetOverlayIcon: Discord, Telegram desktop) go to Explorer's taskbar
-//! window only and are not read; doing that means taking over the taskbar's "TaskbandHWND", which also moves thumbnail toolbars.
+//! Desktop apps' overlay icons (ITaskbarList3::SetOverlayIcon: Discord, Telegram desktop) come through taskband.rs.
 use crate::agent::{say, spawn, Msg};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -36,8 +35,9 @@ pub fn toast_text(payload: &str) -> Option<(String, String)> {
     let mut it = lines.into_iter();
     Some((it.next()?, it.collect::<Vec<_>>().join(" · ")))
 }
-/// per app (lowercase AUMID): its toasts still in the Action Center from the last day, newest first, at most 6
-pub type Toasts = HashMap<String, Vec<(String, String)>>;
+/// per app (lowercase AUMID): its toasts still in the Action Center from the last day, newest first, at most 6: title,
+/// text and arrival (FILETIME)
+pub type Toasts = HashMap<String, Vec<(String, String, i64)>>;
 
 fn db() -> PathBuf { PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join(r"Microsoft\Windows\Notifications") }
 
@@ -77,9 +77,9 @@ fn read() -> Option<(HashMap<String, String>, Toasts)> {
                 match step(st) {
                     100 => { // SQLITE_ROW
                         if col(2) == "badge" { if let Some(b) = parse(&col(1)) { m.insert(col(0).to_lowercase(), b); } }
-                        else if col(3).parse::<i64>().is_ok_and(|t| t > day_ago) {
+                        else if let Some(at) = col(3).parse::<i64>().ok().filter(|&t| t > day_ago) {
                             let list = toasts.entry(col(0).to_lowercase()).or_default();
-                            if list.len() < 6 { if let Some(t) = toast_text(&col(1)) { list.push(t); } }
+                            if list.len() < 6 { if let Some((t, b)) = toast_text(&col(1)) { list.push((t, b, at)); } }
                         }
                     }
                     101 => { out = Some((m, toasts)); break; } // SQLITE_DONE

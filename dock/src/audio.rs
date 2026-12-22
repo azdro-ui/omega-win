@@ -4,6 +4,7 @@
 
 use windows::{
     core::*,
+    Win32::Foundation::S_OK,
     Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
     Win32::Media::Audio::Endpoints::*,
     Win32::Media::Audio::*,
@@ -15,6 +16,32 @@ use windows::{
 pub struct Output {
     pub id: String,
     pub name: String,
+}
+
+/// One volume that isn't the output's: an app's stream, or a microphone.
+pub enum Knob { App(ISimpleAudioVolume), Mic(IAudioEndpointVolume) }
+impl Knob {
+    /// 0..100
+    pub fn level(&self) -> Option<u8> {
+        let v = unsafe { match self { Knob::App(v) => v.GetMasterVolume(), Knob::Mic(v) => v.GetMasterVolumeLevelScalar() } };
+        v.ok().map(|v| (v * 100.0).round().clamp(0.0, 100.0) as u8)
+    }
+    pub fn muted(&self) -> bool { unsafe { match self { Knob::App(v) => v.GetMute(), Knob::Mic(v) => v.GetMute() } }.is_ok_and(|m| m.as_bool()) }
+    pub fn set(&self, level: u8) {
+        let v = level.min(100) as f32 / 100.0;
+        let _ = unsafe { match self { Knob::App(k) => k.SetMasterVolume(v, std::ptr::null()), Knob::Mic(k) => k.SetMasterVolumeLevelScalar(v, std::ptr::null()) } };
+    }
+    pub fn mute(&self, on: bool) { let _ = unsafe { match self { Knob::App(k) => k.SetMute(on, std::ptr::null()), Knob::Mic(k) => k.SetMute(on, std::ptr::null()) } }; }
+}
+
+/// An app's sound stream, on any output.
+pub struct Session { pub pid: u32, pub system: bool, pub active: bool, pub knob: Knob }
+
+unsafe fn dev_id(dev: &IMMDevice) -> String {
+    let Ok(id) = (unsafe { dev.GetId() }) else { return String::new() };
+    let s = unsafe { id.to_string() }.unwrap_or_default();
+    unsafe { CoTaskMemFree(Some(id.0 as _)); }
+    s
 }
 
 pub struct Audio {
@@ -46,13 +73,51 @@ impl Audio {
             if let Some(v) = self.volume.take() { let _ = v.UnregisterControlChangeNotify(&self.callback); }
             self.default_id.clear();
             let Ok(dev) = self.devices.GetDefaultAudioEndpoint(eRender, eMultimedia) else { return };
-            if let Ok(id) = dev.GetId() { self.default_id = id.to_string().unwrap_or_default(); CoTaskMemFree(Some(id.0 as _)); }
+            self.default_id = dev_id(&dev);
             self.meter = dev.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None).ok();
             if let Ok(v) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
                 let _ = v.RegisterControlChangeNotify(&self.callback);
                 self.volume = Some(v);
             }
         }
+    }
+
+    /// Another output became the default one since `bind`.
+    pub fn moved(&self) -> bool {
+        unsafe { self.devices.GetDefaultAudioEndpoint(eRender, eMultimedia).map(|d| dev_id(&d)).unwrap_or_default() != self.default_id }
+    }
+
+    /// Every app's streams, on every output (an app can play on a headset while the rest is on the monitor).
+    pub fn sessions(&self) -> Vec<Session> {
+        let mut out = Vec::new();
+        unsafe {
+            let Ok(list) = self.devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return out };
+            for i in 0..list.GetCount().unwrap_or(0) {
+                let Ok(all) = list.Item(i).and_then(|d| d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)).and_then(|m| m.GetSessionEnumerator()) else { continue };
+                for j in 0..all.GetCount().unwrap_or(0) {
+                    let Ok(c) = all.GetSession(j).and_then(|c| c.cast::<IAudioSessionControl2>()) else { continue };
+                    let Ok(state) = c.GetState() else { continue };
+                    let Ok(knob) = c.cast::<ISimpleAudioVolume>() else { continue };
+                    if state == AudioSessionStateExpired { continue; }
+                    out.push(Session { pid: c.GetProcessId().unwrap_or(0), system: c.IsSystemSoundsSession() == S_OK, active: state == AudioSessionStateActive, knob: Knob::App(knob) });
+                }
+            }
+        }
+        out
+    }
+
+    /// The microphone, and the one Windows gives to calls when it is another: both have to go silent.
+    pub fn mic(&self) -> Vec<Knob> {
+        let (mut ids, mut out) = (Vec::new(), Vec::new());
+        for role in [eMultimedia, eCommunications] {
+            unsafe {
+                let Ok(dev) = self.devices.GetDefaultAudioEndpoint(eCapture, role) else { continue };
+                let id = dev_id(&dev);
+                if ids.contains(&id) { continue; }
+                if let Ok(v) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) { ids.push(id); out.push(Knob::Mic(v)); }
+            }
+        }
+        out
     }
 
     /// the loudest sample of what is playing right now, 0..1 (before the volume knob)
@@ -84,9 +149,7 @@ impl Audio {
             let Ok(list) = self.devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return out };
             for i in 0..list.GetCount().unwrap_or(0) {
                 let Ok(dev) = list.Item(i) else { continue };
-                let Ok(id) = dev.GetId() else { continue };
-                let id_s = id.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(id.0 as _));
+                let id_s = dev_id(&dev);
                 let name = dev.OpenPropertyStore(STGM_READ).and_then(|p| p.GetValue(&PKEY_Device_FriendlyName as *const PROPERTYKEY)).map(|v| v.to_string()).unwrap_or_default();
                 if !id_s.is_empty() { out.push(Output { id: id_s, name }); }
             }

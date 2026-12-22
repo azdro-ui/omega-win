@@ -284,6 +284,7 @@ impl TraySpy {
       "Shell_TrayWnd",
       Some(Self::window_proc),
     )?;
+    crate::taskband::attach(window);
 
     // TODO: Check whether this can be done in a better way. Check out
     // SimpleClassicTheme.Taskbar project for potential implementation.

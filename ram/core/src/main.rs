@@ -13,6 +13,7 @@ mod guards;
 mod hw;
 mod p1;
 mod p7;
+mod p8;
 mod perito;
 mod prefs;
 mod procs;
@@ -51,7 +52,7 @@ fn main() {
         "--thaw" => console::thaw_command(),
         "--hardware" => hw::run(),
         "--perito" if args.len() > 1 => perito::offline(&args[1]),
-        "--perito-live" if args.len() > 2 => perito::live(&args[1], args[2].parse().unwrap_or(20)),
+        "--perito-live" if args.len() > 2 => perito::live(&args[1], args[2].parse().unwrap_or(20), args.get(3).is_some_and(|x| x == "front")),
         "--restore" => { println!("restaurados: {}", p1::restore_leftovers(&hf("lowered.txt"))); 0 }
         "--policy" if args.len() > 2 => { set_policy(&args[1], args[2] == "on"); println!("{} = {}", args[1], if policy_on(&args[1]) { "on" } else { "off" }); 0 }
         _ => { let mut e = Engine::new(); e.dry_run = true; e.sample(); std::thread::sleep(std::time::Duration::from_millis(1100)); let s = e.sample(); println!("{}", e.state_json(&s, 0)); 0 }
@@ -71,6 +72,8 @@ fn watch() -> i32 {
     let freed = brain::release_contained(&brain::contained_file());
     console::recover(); console::start_foreground_watch();
     let caps = p7::recover(&p7::journal());
+    let slowed = p8::recover(&p8::journal());
+    if slowed > 0 { log(&format!("recuperação: {} processos com o disco em segundo plano (P8) voltaram ao normal", slowed)); }
     if caps > 0 { log(&format!("recuperação: {} tetos de memória da P7 deixados por uma parada foram soltos", caps)); }
     if freed > 0 { log(&format!("recuperação: {} processos contidos pelo cérebro antes de uma parada voltaram ao normal", freed)); }
     if left > 0 { log(&format!("recuperação: {} processos rebaixados pela P2 antes de uma parada voltaram à prioridade normal", left)); }
@@ -110,7 +113,7 @@ fn new_token() -> String {
 // ---------------------------------------------------------------- loopback dashboard (+ policy switches)
 // Writes need the per-run token (only served inside the dashboard page) in a custom header (a cross-site request with one
 // needs a CORS preflight, never granted) and a loopback Host (blocks DNS rebinding).
-pub const SWITCHABLE: &[&str] = &["p1", "p2", "p3", "p4", "p5", "p6", "p7"];
+pub const SWITCHABLE: &[&str] = &["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"];
 pub fn host_ok(h: &str) -> bool { h == format!("127.0.0.1:{}", PORT) || h == format!("localhost:{}", PORT) }
 pub fn write_allowed(h: &str, token: &str) -> bool { host_ok(h) && TOKEN.get().is_some_and(|t| t == token) }
 /// one HTTP request: the head, then the body by Content-Length (at most 64 KB; a slow or larger request gets what arrived)

@@ -8,6 +8,7 @@ use crate::media::{Media, NowPlaying};
 use crate::net::{self, Net};
 use crate::shape::*;
 use crate::spring::Spring;
+use crate::taskband::Progress;
 use crate::tray::{Click, Tray, TrayIcon, TrayMsg};
 use crate::{anim, clawd, icons, log, omega, order, pixel, post};
 use std::collections::{HashMap, HashSet};
@@ -43,6 +44,8 @@ pub const WM_RAISE: u32 = WM_APP + 7;
 pub const WM_PROBE: u32 = WM_APP + 8;
 /// opens the Ajustes (the installer's last button; omega-dock --ajustes)
 pub const WM_AJUSTES: u32 = WM_APP + 9;
+/// a file pressed on the shelf's panel is being dragged out (shelf_ui.rs)
+pub const WM_SHELF_DRAG: u32 = WM_APP + 10;
 pub const WM_MOUSELEAVE_: u32 = 0x02A3; // not exported by windows 0.58
 
 const T_CONCEAL: usize = 1;
@@ -59,8 +62,8 @@ const T_HOLD: usize = 12;
 const T_RAISE: usize = 13;
 const T_OCCLUDE: usize = 14;
 const T_AJ_SAVE: usize = 15;
-/// hidden a while (a game, full screen): the dock's resident memory goes back to Windows
-const T_TRIM: usize = 16;
+const T_MEDIA: usize = 16;
+const T_MIX: usize = 17;
 const HOLD_MS: u32 = 320; // click and hold: the item lifts, ready to be dragged
 const SHIFT_SPRING: (f32, f32) = (0.32, 0.8); // neighbours making room under a drag: one soft overshoot
 const LIFT_SPRING: (f32, f32) = (0.26, 0.62); // the dragged item rising off the pill, a little bouncy
@@ -137,7 +140,6 @@ pub fn taskbar_clickthrough(on: bool) {
     }
 }
 const PILL_TINT: Rgba = Rgba(0, 0, 0, 0.58); // the WebView2 dock's DockBackground: black 58% over the blur
-const MATERIAL: Rgba = Rgba(28, 28, 30, 0.94); // tokens.css --material (panels)
 const HOVER: Rgba = Rgba(255, 255, 255, 0.08); // .ic:hover
 
 /// One element of the pill, in tray.html's order.
@@ -155,6 +157,10 @@ pub enum Kind {
     Bright,
     Drive,
     Capture,
+    /// the floating notes' button (notes.rs), when switched on
+    Notes,
+    /// files waiting to go somewhere (shelf_ui.rs)
+    Shelf,
     Clock,
     Batt(String),
     BattMore,
@@ -183,6 +189,7 @@ struct Item {
     tip: String,
     content_y: f32,
     claude: Option<ClaudeParts>,
+    ring: Option<ring::Ring>,
     shift: Spring, // px off its slot: making room under a drag, or landing after one
     lift: Spring,  // 0..1: picked up
     pop: Spring,   // 0..1: popped in (the reveal), 0 = shrunk away
@@ -199,6 +206,9 @@ struct Look {
     badge: Option<String>,
     /// the pendência dot (pend_ui.rs)
     pend: Option<Rgba>,
+    /// the app's own overlay icon, where the badge goes, and its progress (taskband.rs)
+    overlay: Option<CompositionBrush>,
+    ring: Option<Progress>,
     opacity: f32,
     tip: String,
 }
@@ -207,8 +217,14 @@ struct Look {
 enum PanelKind {
     Tray,
     Sound,
+    /// what is playing (media_ui.rs), over the album art
+    Media,
     /// what an app has pending (pend_ui.rs): over `Dock::pend_key`'s icon
     Pend,
+    /// an open app's windows, live, and its pendências under them (wins_ui.rs): a glass card floating over
+    /// `Dock::wins_key`'s icon
+    Wins,
+    Shelf,
 }
 impl PanelKind {
     /// grown out of the dock itself (its material stretched upward, like the Start panel), not a separate panel
@@ -219,26 +235,52 @@ impl PanelKind {
 enum PanelHit {
     Icon(String),
     Slider,
+    /// the sound panel's Nth row (mix_ui.rs): its slider
+    Knob(usize),
+    /// its icon: silent, or not; None = the output itself
+    Mute(Option<usize>),
     Output(String),
+    Media(crate::media::Cmd),
+    /// the app behind the media to the front
+    MediaApp(String),
     Pend(pend_ui::PendAct),
+    Shelf(shelf_ui::ShelfHit),
+    /// a window's card: brings it; its X: closes it
+    Win(i64),
+    WinClose(i64),
 }
+
+/// a panel's clickable area (panel-local px), what it does, and what lights under the cursor
+type PanelHits = ((f32, f32, f32, f32), PanelHit, Option<SpriteVisual>);
+
+/// A card of a stretch panel: it comes in on its own, `i`-th in line (draw()); `rect` panel-local px.
+struct Card { vis: ContainerVisual, i: usize, rect: (f32, f32, f32, f32) }
 
 struct Panel {
     kind: PanelKind,
     vis: ContainerVisual,
     rect: (f32, f32, f32, f32), // window px
-    hits: Vec<((f32, f32, f32, f32), PanelHit, Option<SpriteVisual>)>,
+    hits: Vec<PanelHits>,
     t: Spring,
-    sound: Option<SoundParts>,
+    slider: Option<SliderParts>,
+    /// the sound panel's rows
+    knobs: Vec<SliderParts>,
+    cards: Vec<Card>,
+    /// live windows (wins_ui.rs): DWM's, given back when the panel goes
+    thumbs: Vec<wins_ui::Thumb>,
+}
+impl Drop for Panel {
+    fn drop(&mut self) { for t in &self.thumbs { t.unregister(); } }
 }
 
-/// The sound panel's live parts.
-struct SoundParts {
-    speaker: SpriteVisual,
+/// A panel's slider and what follows it: the speaker and the volume, or the time gone and the track's length.
+struct SliderParts {
+    lead: SpriteVisual,
     fill: SpriteVisual,
     thumb: SpriteVisual,
-    value: SpriteVisual,
+    tail: SpriteVisual,
     track_x: f32,
+    track_y: f32,
     track_w: f32,
 }
 
@@ -283,6 +325,8 @@ pub struct Dock {
     launcher: Option<launcher::Launcher>,
     /// Start's "All apps": (name, parsing name)
     all_apps: Vec<(String, String)>,
+    /// the last command typed in the Start panel (answers.rs)
+    run: Option<crate::answers::Run>,
     /// how often each app was opened from the Start panel (its suggestions)
     uses: HashMap<String, u32>,
     /// the Start panel's own pins ("Fixados", right-click a cell) and the recently opened files ("Recomendados")
@@ -309,21 +353,45 @@ pub struct Dock {
     app_icons: HashMap<String, CompositionSurfaceBrush>,
     attn: HashSet<String>,
     badges: HashMap<String, String>,
+    /// per window (taskband.rs)
+    progress: HashMap<i64, Progress>,
+    overlays: HashMap<i64, CompositionSurfaceBrush>,
     /// pendências (pend_ui.rs): notifications per app, downloads arriving and how fast (bytes, when, bytes/s), the
     /// app whose capsule is open
     toasts: crate::badges::Toasts,
     downloads: Vec<crate::pendencias::Dl>,
     dl_rate: HashMap<String, (u64, Instant, f64)>,
     pend_key: Option<String>,
+    /// the app whose windows are up (wins_ui.rs), the windows and the number of pendências shown, when its cards came
+    wins_key: Option<String>,
+    wins_shown: Vec<i64>,
+    pend_shown: usize,
+    cards_born: Instant,
+    /// each app's colour, from its icon (its cards are washed with it)
+    tints: HashMap<String, Rgba>,
+    /// the running light of each download's card (pend_ui.rs), kept across the card's rebuilds
+    dl_runs: HashMap<String, SpriteVisual>,
     cycle: HashMap<String, usize>,
     /// the Recycle Bin: items, bytes (its basket's liquid level, bin.rs); -1 until the agent has looked
     trash: (i64, i64),
+    shelf: shelf_ui::Shelf,
     bin: Option<bin::Wave>,
     /// the Omega settings inside the Start panel (ajustes.rs)
     ajustes: Option<ajustes::Ajustes>,
     /// the deck asking before something that can't be taken back (alerta.rs)
     alerta: Option<alerta::Alerta>,
+    /// Claude asking you (claude_ask.rs): the questions waiting, the ones hidden with their X, the capsule shown
+    asks: Vec<crate::claude::Ask>,
+    asks_hidden: Vec<String>,
+    ask_ui: Option<claude_ask::AskUi>,
+    /// the floating notes (notes.rs), and whether they are out
+    notes: Vec<notes::Note>,
+    notes_shown: bool,
+    /// the ones thrown away, for a while (as saved, with when)
+    notes_trash: Vec<serde_json::Value>,
     now: Option<NowPlaying>,
+    /// where the time bar was dragged to (media_ui.rs)
+    seek: Option<crate::media::Timeline>,
     art: Option<(String, CompositionSurfaceBrush)>,
     tray_icons: Vec<TrayIcon>,
     tray_brushes: HashMap<String, (usize, CompositionSurfaceBrush)>,
@@ -363,6 +431,11 @@ pub struct Dock {
     /// the line and when its typing started: None until the dock is up to show it (else it went by unseen)
     say: Option<(String, Option<Instant>)>,
     say_shown: usize,
+    /// the edge called it (when), and the last reveals: ms from the call to the dock on screen (the probe shows them)
+    hot_at: Option<Instant>,
+    /// the heaps last tidied (main.rs tidy)
+    tidied: Instant,
+    reveals: std::collections::VecDeque<u32>,
     /// the glass's last shape (draw): unchanged, nothing is rebuilt
     shape_key: [f32; 6],
     dance_beab: bool,
@@ -372,11 +445,16 @@ pub struct Dock {
     jump: HashMap<String, (Vec<(String, String)>, bool)>,
     wheel_at: Instant,
     slider_drag: bool,
+    /// which of the sound panel's rows is being dragged (None: the main slider)
+    knob: Option<usize>,
+    mix: Vec<mix_ui::Mix>,
+    /// whose sound each process makes: exe, name, icon
+    mix_who: HashMap<u32, (String, String, String)>,
     zebar: Option<(HWND, bool)>,
     /// the monitor the dock is on (HMONITOR, 0 = primary): the one whose bottom edge was pushed last
     mon: isize,
-    /// a right-click menu is open (its modal loop still runs the conceal timer)
-    menu_open: bool,
+    /// the right-click menu (menu_ui.rs)
+    menu: Option<menu_ui::Menu>,
     /// frames recorded for the stress test (WM_PROBE 1/2)
     trace: Option<(Instant, String)>,
     /// going away: when the ease-in started and from where (hide follows it instead of its spring)
@@ -385,16 +463,35 @@ pub struct Dock {
 
 #[path = "launcher.rs"]
 mod launcher;
+pub use launcher::fold;
 #[path = "bin.rs"]
 mod bin;
 #[path = "ajustes.rs"]
 mod ajustes;
 #[path = "pend_ui.rs"]
 mod pend_ui;
+#[path = "wins_ui.rs"]
+mod wins_ui;
 #[path = "tray_ui.rs"]
 mod tray_ui;
+#[path = "ring.rs"]
+mod ring;
+#[path = "media_ui.rs"]
+mod media_ui;
+use crate::media::filetime as now_filetime;
+#[path = "mix_ui.rs"]
+mod mix_ui;
+#[path = "menu_ui.rs"]
+mod menu_ui;
+#[path = "shelf_ui.rs"]
+mod shelf_ui;
+use menu_ui::row;
 #[path = "alerta.rs"]
 mod alerta;
+#[path = "claude_ask.rs"]
+mod claude_ask;
+#[path = "notes.rs"]
+mod notes;
 
 /// The capsule outline `pts` (width `full`) narrowed to `w`: the round ends keep their shape, only the straight middle
 /// shortens. The reveal's stretch without the oval ends that scaling the shape would give.
@@ -483,18 +580,19 @@ impl Dock {
             .unwrap_or_default();
         let mut d = Dock {
             hwnd, _ctrl: ctrl, _target: target, c, gfx, root, pill, shape, content, content_shape, content_clip, content_clipped: false, grow,
-            near: false, launcher: None, all_apps: Vec::new(), uses: launcher::load_uses(), start_pins: launcher::load_pins(), recent: Vec::new(), items: Vec::new(), lay: layout(&[], s, PANEL_ROOM), s,
+            near: false, launcher: None, all_apps: Vec::new(), run: None, uses: launcher::load_uses(), start_pins: launcher::load_pins(), recent: Vec::new(), items: Vec::new(), lay: layout(&[], s, PANEL_ROOM), s,
             x: Spring::new(X_SPRING, 0.2 * s), a: Spring::new(A_SPRING, 0.002), hide: Spring::new(RISE, 0.002),
             hovering: false, moving: false, last: Instant::now(), hit: Vec::new(), hovered: None, tip, panel: None, reo: None, order: order::load(), lit: None,
-            apps: Vec::new(), app_icons: HashMap::new(), badges: HashMap::new(), toasts: HashMap::new(), downloads: Vec::new(), dl_rate: HashMap::new(), pend_key: None, attn: HashSet::new(), cycle: HashMap::new(), trash: (-1, -1), bin: None, ajustes: None, alerta: None, now: None, art: None,
+            apps: Vec::new(), app_icons: HashMap::new(), badges: HashMap::new(), progress: HashMap::new(), overlays: HashMap::new(), toasts: HashMap::new(), downloads: Vec::new(), dl_rate: HashMap::new(), pend_key: None, wins_key: None, wins_shown: Vec::new(), pend_shown: 0, cards_born: Instant::now(), tints: HashMap::new(), dl_runs: HashMap::new(), attn: HashSet::new(), cycle: HashMap::new(), trash: (-1, -1), shelf: Default::default(), bin: None, ajustes: None, alerta: None, asks: Vec::new(), asks_hidden: Vec::new(), ask_ui: None, notes: Vec::new(), notes_shown: false, notes_trash: Vec::new(), now: None, art: None,
             tray_icons: Vec::new(), tray_brushes: HashMap::new(), net: net::read(), vol: None, outputs: Vec::new(), bright: None,
             bright_at: Instant::now() - Duration::from_secs(10), drives: Vec::new(), devices: Vec::new(), known_levels, prev_levels: HashMap::new(),
             clock: Default::default(), svg_cache: HashMap::new(), agent: None, tx, rx, audio: None, media: None, media_rx, tray: None,
             tray_rx, _net_watch: None, maxed: false, hot: false, fullscreen: false, perf: false, game: false, edge_started: false, pending_menu: None, jump: HashMap::new(), trace: None, sink: None,
-            wheel_at: Instant::now(), slider_drag: false, zebar: None, claude: None, omega: None, clawd: None, song: None, say: None, say_shown: 0, shape_key: [f32::NAN; 6], dance_beab: false, mon: 0, menu_open: false,
+            wheel_at: Instant::now(), slider_drag: false, knob: None, mix: Vec::new(), mix_who: HashMap::new(), zebar: None, claude: None, omega: None, clawd: None, song: None, seek: None, say: None, say_shown: 0, tidied: Instant::now(), hot_at: None, reveals: Default::default(), shape_key: [f32::NAN; 6], dance_beab: false, mon: 0, menu: None,
         };
         d.root.Children()?.InsertAtTop(&d.tip.vis)?;
         // sources: each wakes the UI thread with its own message
+        crate::agent::listen(d.tx.clone(), || post(WM_AGENT));
         d.audio = Audio::new(|| post(WM_AUDIO)).map_err(|e| log(&format!("audio: {e}"))).ok();
         if let Some(a) = &d.audio { d.vol = a.state(); d.outputs = a.outputs(); }
         d.media = Some(Media::start(move |n| { let _ = media_tx.send(n); post(WM_MEDIA); }));
@@ -535,7 +633,9 @@ impl Dock {
         if self.bright.is_some() && on("brightness") { k.push(Kind::Bright); }
         if !self.drives.is_empty() && on("drives") { k.push(Kind::Drive); }
         if on("capture") { k.push(Kind::Capture); }
+        if crate::settings::flag("/dock/show_notes", false) { k.push(Kind::Notes); } // off unless asked for
         if on("clock") { k.push(Kind::Clock); }
+        if on("shelf") { k.push(Kind::Shelf); }
         if on("trash") { k.push(Kind::Trash); }
         if on("desktop") { k.push(Kind::Desk); }
         // the user's order; no separator left dangling at an end or next to another
@@ -566,15 +666,18 @@ impl Dock {
     }
 
     fn app(&self, key: &str) -> Option<&App> { self.apps.iter().find(|a| a.key == key) }
+    /// what its windows show, the most pressing first
+    fn progress_of(&self, a: &App) -> Option<Progress> { a.wins.iter().filter_map(|w| self.progress.get(w)).max().copied() }
     fn device(&self, id: &str) -> Option<&Device> { self.devices.iter().find(|d| d.id == id) }
 
     /// A cheap signature of what `kind` shows: the item is only redrawn when it changes.
     fn sig(&self, k: &Kind) -> String {
         match k {
             Kind::App(key) => match self.app(key) {
-                Some(a) => format!("app|{}|{}|{}|{}|{}|{:?}", a.name, self.app_icons.contains_key(key), a.active, a.wins.len(), self.attn.contains(key), self.badges.get(&key.to_lowercase())) + &format!("|{:?}", self.pend_dot(key)),
+                Some(a) => format!("app|{}|{}|{}|{}|{}|{:?}", a.name, self.app_icons.contains_key(key), a.active, a.wins.len(), self.attn.contains(key), self.badges.get(&key.to_lowercase())) + &format!("|{:?}|{:?}", self.pend_dot(key), self.progress_of(a)),
                 None => "app?".into(),
             },
+            Kind::Shelf => format!("shelf|{}|{:?}", self.shelf.files.len(), self.shelf.busy),
             Kind::Trash => format!("trash|{}|{}", self.trash.0, self.trash.1 >> 20),
             Kind::Art => format!("art|{:?}|{}", self.now.as_ref().map(|n| (&n.title, &n.artist)), self.art.as_ref().map_or("", |a| &a.0)),
             Kind::Play => format!("play|{}", self.now.as_ref().is_some_and(|n| n.playing)),
@@ -608,7 +711,7 @@ impl Dock {
 
     fn look(&mut self, k: &Kind) -> Look {
         let s = self.s;
-        let mut l = Look { content: None, radius: 0.0, back: None, hover: None, dot: (0.0, 0), badge: None, pend: None, opacity: 1.0, tip: String::new() };
+        let mut l = Look { content: None, radius: 0.0, back: None, hover: None, dot: (0.0, 0), badge: None, pend: None, overlay: None, ring: None, opacity: 1.0, tip: String::new() };
         let ic = |l: &mut Look| l.hover = Some((34.0 * s, 34.0 * s, 12.0 * s)); // .ic:hover
         let icon = |me: &mut Self, name: &str, dip: f32, color: Rgba| me.svg(name, dip, color).map(|b| (b, dip * s, dip * s));
         match k {
@@ -619,6 +722,9 @@ impl Dock {
                 l.dot = if a.active { (14.0 * s, 242) } else if !a.wins.is_empty() { (4.0 * s, 128) } else { (0.0, 0) };
                 l.badge = self.badges.get(&key.to_lowercase()).filter(|_| crate::settings::flag("/dock/badges", true)).cloned();
                 l.pend = self.pend_dot(key);
+                l.ring = self.progress_of(&a);
+                l.tip += &l.ring.map(ring::words).unwrap_or_default();
+                if l.badge.is_none() && crate::settings::flag("/dock/badges", true) { l.overlay = a.wins.iter().find_map(|w| self.overlays.get(w)).and_then(|b| b.cast().ok()); }
                 match self.app_icons.get(key) {
                     Some(b) => l.content = b.cast().ok().map(|b| (b, 30.0 * s, 30.0 * s)),
                     None => {
@@ -671,6 +777,8 @@ impl Dock {
                 ic(&mut l);
             }
             Kind::Capture => { l.content = icon(self, "capture", 17.0, TEXT); l.tip = "Ferramenta de Captura".into(); ic(&mut l); }
+            Kind::Shelf => { l.content = icon(self, if self.shelf.files.is_empty() { "shelf" } else { "shelf-full" }, 18.0, if self.shelf.busy.is_some() { BLUE } else { TEXT }); l.tip = self.shelf_tip(); ic(&mut l); }
+            Kind::Notes => { l.content = icon(self, "note", 17.0, TEXT); l.tip = "Notas".into(); ic(&mut l); }
             Kind::Clock => {
                 let w = self.slot(k).w * s;
                 let (t, d) = self.clock.clone();
@@ -725,7 +833,7 @@ impl Dock {
         let (sw, sh) = (clawd::W as f32 * u, clawd::H as f32 * u);
         let st = self.claude.clone().unwrap_or(crate::claude::Status { label: String::new(), detail: String::new(), waiting: false, idle: false });
         if self.items[i].claude.is_none() {
-            let grid = anim::PixelGrid::new(&c, clawd::W, clawd::H, u)?;
+            let grid = anim::PixelGrid::new(&c, &self.gfx, clawd::W, clawd::H, u)?;
             let art = grid.root.clone();
             art.SetOffset(v3((8.0 * s).round(), ((h - sh) / 2.0).round()))?;
             let (label, detail) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
@@ -837,7 +945,7 @@ impl Dock {
         let now = Instant::now();
         c.hear(peak, now);
         c.frame(now, cv);
-        if let Err(e) = p.grid.show(&cv.px) { log(&format!("clawd: {e}")); }
+        if let Err(e) = p.grid.show(&self.gfx, &cv.px) { log(&format!("clawd: {e}")); }
     }
 
     /// "Modo Omega": Omeguinha acting out frame generation and memory compression, small in the top-right corner, over whatever is in front (a game): its own click-through, never-activated
@@ -864,7 +972,7 @@ impl Dock {
                 )?;
                 let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA); // layered + transparent: clicks go through
                 let target = self.c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(h, true)?;
-                let grid = anim::PixelGrid::new(&self.c, omega::W, omega::H, u)?;
+                let grid = anim::PixelGrid::new(&self.c, &self.gfx, omega::W, omega::H, u)?;
                 target.SetRoot(&grid.root)?;
                 self.omega = Some(OmegaWin { hwnd: h, _target: target, grid, cv: pixel::Canvas::new(omega::W, omega::H), t0: Instant::now() });
             }
@@ -872,7 +980,7 @@ impl Dock {
         let Some(o) = &mut self.omega else { return Ok(()) };
         o.t0 = Instant::now();
         omega::frame(&mut o.cv, 0.0);
-        o.grid.show(&o.cv.px)?;
+        o.grid.show(&self.gfx, &o.cv.px)?;
         let (sw, _) = screen();
         let m = (14.0 * self.s) as i32;
         unsafe {
@@ -886,7 +994,7 @@ impl Dock {
         let t = o.t0.elapsed().as_secs_f32();
         if t > omega::SECONDS + 0.1 { unsafe { let _ = ShowWindow(o.hwnd, SW_HIDE); } return; }
         omega::frame(&mut o.cv, t);
-        let _ = o.grid.show(&o.cv.px);
+        let _ = o.grid.show(&self.gfx, &o.cv.px);
         unsafe { SetTimer(self.hwnd, T_OMEGA, pixel::FRAME_MS, None); }
     }
 
@@ -912,6 +1020,7 @@ impl Dock {
             tip: String::new(),
             content_y: 0.0,
             claude: None,
+            ring: None,
             shift: Spring::new(SHIFT_SPRING, 0.2 * self.s),
             lift: Spring::new(LIFT_SPRING, 0.002),
             pop: Spring::new(POP_IN, 0.002), // at 0: it pops in as soon as the dock is up (tick)
@@ -961,8 +1070,34 @@ impl Dock {
         } else {
             it.dot.SetSize(v2(0.0, 0.0))?;
         }
-        // badge: a red pill on the icon's top-right corner with the count, or a plain dot for "new message" glyphs
+        // progress: the icon steps back a little and the ring goes round it
+        let dur = if self.perf { 1 } else { 320 };
+        if it.ring.is_some() != look.ring.is_some() {
+            let k = if look.ring.is_some() { 0.78 } else { 1.0 };
+            it.content.SetCenterPoint(v3(15.0 * s, 15.0 * s))?;
+            for p in [h!("Scale.X"), h!("Scale.Y")] { fade(&c, &it.content, p, k, dur)?; }
+            match it.ring.take() {
+                Some(r) => it.vis.Children()?.Remove(&r.vis)?,
+                None => {
+                    let r = ring::Ring::new(&c, s)?;
+                    r.vis.SetOffset(v3((w - ring::SIDE * s) / 2.0, (h - ring::SIDE * s) / 2.0))?;
+                    it.vis.Children()?.InsertAbove(&r.vis, &it.content)?;
+                    it.ring = Some(r);
+                }
+            }
+        }
+        if let (Some(r), Some(p)) = (&mut it.ring, look.ring) { r.show(&c, p, dur)?; }
+        // badge: a red pill on the icon's top-right corner with the count, or a plain dot for "new message" glyphs;
+        // the app's own overlay icon as it is
         match &look.badge {
+            None if look.overlay.is_some() => {
+                let d = 17.0 * s;
+                it.badge.SetBrush(look.overlay.as_ref())?;
+                it.badge.SetSize(v2(d, d))?;
+                it.badge.SetClip(None)?;
+                it.badge.SetOffset(v3(((w + 30.0 * s) / 2.0 + 5.0 * s - d).round(), ((h - 30.0 * s) / 2.0 - 5.0 * s).round()))?;
+                it.badge_txt.SetSize(v2(0.0, 0.0))?;
+            }
             Some(t) => {
                 let bh = if t.is_empty() { 9.0 * s } else { 15.0 * s };
                 let bw = if t.is_empty() { bh } else { ((8.0 + 6.0 * t.chars().count() as f32) * s).max(bh) };
@@ -1095,8 +1230,11 @@ impl Dock {
             // the pendências stretch is the same one material: down to the window's bottom too
             let pend = |p: &Panel| if p.kind.stretch() { (p.rect.0, p.rect.1, p.rect.2, l.win_h as f32 - p.rect.1) } else { p.rect };
             // the alert grows past its rect as it pops (GROW overshoots 2-3%)
-            let alert = self.alert_rect().map(|(x, y, w, h)| (x - 8.0 * l.s, y - 8.0 * l.s, w + 16.0 * l.s, h + 16.0 * l.s));
-            let extra = self.panel.as_ref().map(pend).into_iter().chain(panel).chain(alert);
+            let pad = |(x, y, w, h): (f32, f32, f32, f32)| (x - 8.0 * l.s, y - 8.0 * l.s, w + 16.0 * l.s, h + 16.0 * l.s);
+            let alert = self.alert_rect().map(pad);
+            let ask = self.ask_rect().map(pad);
+            let menu = self.menu_rect().map(pad);
+            let extra = self.panel.as_ref().map(pend).into_iter().chain(panel).chain(alert).chain(ask).chain(menu);
             for (x, y, w, h) in extra {
                 let pr = CreateRectRgn(x as i32, y as i32, (x + w) as i32 + 1, (y + h) as i32 + 1);
                 CombineRgn(rgn, rgn, pr, RGN_OR);
@@ -1180,8 +1318,34 @@ impl Dock {
         }
         self.launcher_draw()?;
         self.alert_draw()?;
+        self.menu_draw()?;
+        self.ask_draw()?;
         if let Some(i) = self.tip.slot { self.place_tip(i)?; }
-        if let Some(p) = self.panel.as_ref().filter(|p| p.kind.stretch()) {
+        let dy = self.hide.x.max(-0.15) * (PILL_H + 6.0) * s; // the dock's own rise (root, below)
+        if let Some(p) = self.panel.as_ref().filter(|p| !p.cards.is_empty()) {
+            // cards: each comes in on its own, one after another, as the glass opens (and again for another app's):
+            // from a little smaller and lower, settling into place; going, they leave before the glass closes
+            let (t, born) = (p.t.x, self.cards_born.elapsed().as_secs_f32());
+            let up = launcher::smooth((0.25 - self.hide.x) / 0.25);
+            // floating (the windows): the glass itself pops in, from a little smaller and lower over its icon; grown out
+            // of the dock (the pendências): the dock's own glass opens, the cards wait for it to cover them
+            let float = !p.kind.stretch();
+            let (kp, rise, gate) = if float { (0.94 + 0.06 * t.min(1.05), (1.0 - t.min(1.0)) * 12.0 * s, 0.3) } else { (1.0, 0.0, 0.62) };
+            p.vis.SetOpacity(if float { launcher::smooth(t / 0.6) } else { 1.0 })?;
+            p.vis.SetScale(Vector3 { X: kp, Y: kp, Z: 1.0 })?;
+            p.vis.SetOffset(v3(p.rect.0, p.rect.1 + rise))?;
+            let mut e = vec![0.0; p.cards.iter().map(|c| c.i + 1).max().unwrap_or(0)];
+            for c in &p.cards {
+                // only once the glass has grown over it (and the dock itself is up): never floating outside it
+                let k = launcher::smooth((t - gate - 0.05 * c.i as f32) / 0.38).min(launcher::smooth((born - 0.035 * c.i as f32) / 0.26)).min(up);
+                e[c.i] = k;
+                let sc = 0.92 + 0.08 * k;
+                c.vis.SetScale(Vector3 { X: sc, Y: sc, Z: 1.0 })?;
+                c.vis.SetOffset(v3(c.rect.0, c.rect.1 + (1.0 - k) * 16.0 * s))?;
+                c.vis.SetOpacity(k)?;
+            }
+            self.wins_frame(p, &e, dy, kp, rise);
+        } else if let Some(p) = self.panel.as_ref().filter(|p| p.kind.stretch()) {
             // inside the growing dock: the cards come in once it is well on its way, riding up with it
             let t = p.t.x;
             p.vis.SetOpacity(launcher::smooth((t - 0.3) / 0.7))?;
@@ -1234,13 +1398,17 @@ impl Dock {
                 if (c - mid).abs() <= half - 6.0 * s || self.grow.x >= 0.999 { it.pop.tune(POP_IN); it.pop.set(1.0, false); } else { moving = true; }
             }
         }
+        // the edge's call answered: the dock is (almost) up
+        if self.hide.x < 0.05 { if let Some(t) = self.hot_at.take() { self.reveals.push_back(t.elapsed().as_millis() as u32); if self.reveals.len() > 20 { self.reveals.pop_front(); } } }
         moving |= self.launcher_tick(dt);
         moving |= self.bin_tick(dt);
         moving |= self.ajustes_tick(dt);
         moving |= self.alert_tick(dt);
+        moving |= self.menu_tick(dt);
+        moving |= self.ask_tick(dt);
         for it in &mut self.items { moving |= it.shift.step(dt) | it.lift.step(dt) | it.pop.step(dt); }
         if let Some(p) = &mut self.panel {
-            moving |= p.t.step(dt);
+            moving |= p.t.step(dt) | (!p.cards.is_empty() && self.cards_born.elapsed().as_millis() < 600);
             if p.t.to == 0.0 && p.t.resting() { self.close_panel_now(); }
         }
         let _ = self.draw();
@@ -1270,11 +1438,15 @@ impl Dock {
             self.bin_snap();
             self.ajustes_snap();
             self.alert_snap();
+            self.menu_snap();
+            self.ask_snap();
             if self.panel.as_ref().is_some_and(|p| p.t.to == 0.0) { self.close_panel_now(); }
             // snapped shut: their ticks would never run again to take them away (they kept the dock up over a game)
             self.launcher_tick(0.0);
             self.ajustes_tick(0.0);
             self.alert_tick(0.0);
+            self.menu_tick(0.0);
+            self.ask_tick(0.0);
             let _ = self.draw();
             self.set_region();
             return;
@@ -1287,7 +1459,8 @@ impl Dock {
 
 
     /// The stress test's eyes (WM_PROBE): the state into ~/.omega/dock-probe.txt, or the frames recorded since `1` into
-    /// ~/.omega/dock-trace.txt. Reads only, but for the basket previews (3, 4, 100 + N), which change only its drawing.
+    /// ~/.omega/dock-trace.txt. Reads only, but for the basket previews (3, 4, 100 + N), which change only its
+    /// drawing, and the media panel's buttons (20 + N).
     pub fn probe(&mut self, what: usize) {
         use std::fmt::Write;
         let dir = std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(".omega");
@@ -1301,6 +1474,37 @@ impl Dock {
             5 => { self.alert_demo(); return; }
             // the Start panel, as the Win key opens it
             7 => { self.toggle_launcher(); return; }
+            // 12: the sound panel; 13: the notes' button (with the notes switched on)
+            12 => { self.toggle_panel(PanelKind::Sound); self.sync_reveal(); return; }
+            13 => { self.notes_button(); return; }
+            // 99: the notes' right-click menu
+            99 => { self.notes_menu(); return; }
+            // the media panel, as the album art opens it
+            14 => { self.media_panel(); return; }
+            // the shelf; open, 20 + N: its Nth area, as a click on it does
+            9 => { self.shelf_panel(); return; }
+            20..=99 if self.panel_is(PanelKind::Shelf) => { if let Some(h) = self.panel.as_ref().and_then(|p| p.hits.get(what - 20)).map(|h| h.1.clone()) { self.panel_click(h, Click::Left); } return; }
+            // 15: the right-click menu of Start, 16: of the first app; 17, 18, 19: Down, Enter and Esc in it; 20 + N: its
+            // Nth row lit
+            15 | 16 => {
+                let i = self.items.iter().position(|it| if what == 15 { it.kind == Kind::Start } else { matches!(it.kind, Kind::App(_)) });
+                if let Some(&(x, _)) = i.and_then(|i| self.hit.get(i)) { self.right_click(x, self.lay.pill_y + 20.0 * self.s); }
+                return;
+            }
+            17..=19 => { self.key_down([0x28, 0x0D, 0x1B][what - 17]); return; }
+            20..=99 if self.menu_open() => { self.menu_probe_over(what - 20); return; }
+            // 10: the windows of the open app with the most (Opera first); 11: Claude's pendências; again: closes
+            10 | 11 => {
+                if self.panel.is_some() { self.close_panel(); return; }
+                let pick = |want: &str| self.apps.iter().filter(|a| a.name.to_lowercase().contains(want)).map(|a| a.key.clone()).next();
+                if what == 10 {
+                    let k = pick("opera").filter(|k| self.app(k).is_some_and(|a| !a.wins.is_empty()))
+                        .or_else(|| self.apps.iter().max_by_key(|a| a.wins.len()).map(|a| a.key.clone()));
+                    if let Some(k) = k { self.wins_open(&k); }
+                } else if let Some(k) = pick("claude") { if !self.pend_open(&k) { self.wins_open(&k); } }
+                self.sync_reveal();
+                return;
+            }
             // the background apps' stretch, as the chevron opens it
             8 => { self.toggle_panel(PanelKind::Tray); self.sync_reveal(); return; }
             // the easter egg as for beabadoobee: he stops whatever he is doing and dances (the stress test's eyes)
@@ -1311,6 +1515,17 @@ impl Dock {
                 unsafe { SetTimer(self.hwnd, T_CLAWD, self.clawd_ms(), None); }
                 return;
             }
+            // the open media panel's Nth area, as a click on it does; its time bar, as dropped at the middle
+            20..=99 if self.panel_is(PanelKind::Media) => {
+                match self.panel.as_ref().and_then(|p| p.hits.get(what - 20)).map(|h| h.1.clone()) {
+                    Some(PanelHit::Slider) => { self.media_drag(0.5); self.media_drop(); }
+                    Some(h) => self.panel_click(h, Click::Left),
+                    None => {}
+                }
+                return;
+            }
+            // the sound panel: its Nth row silent or not, as a click on its icon; 50 + N: its level at 30
+            20..=99 if self.panel_is(PanelKind::Sound) => { if what >= 50 { self.mix_set(what - 50, 30); } else { self.mix_mute(what - 20); } return; }
             n if n > 100 => { let _ = self.bin_set_target(bin::fill(n as i64 - 100, (n as i64 - 100) * 100 << 20)); return; }
             _ => {}
         }
@@ -1323,27 +1538,38 @@ impl Dock {
         let _ = writeln!(o, "hide {} {} grow {} a {} x {}", self.hide.x, self.hide.to, self.grow.x, self.a.x, self.x.x);
         let _ = writeln!(o, "flags near {} hot {} hovering {} maxed {} fullscreen {} game {} perf {} covered {} menu {} moving {} wants_up {}",
             self.near as u8, self.hot as u8, self.hovering as u8, self.maxed as u8, self.fullscreen as u8, self.game as u8, self.perf as u8,
-            self.covered() as u8, self.menu_open as u8, self.moving as u8, self.wants_up() as u8);
+            self.covered() as u8, self.menu_open() as u8, self.moving as u8, self.wants_up() as u8);
         let _ = writeln!(o, "hovered {:?} tip {} {:?}", self.hovered, self.tip.shown as u8, self.tip.label);
-        let _ = writeln!(o, "vol {:?} playing {:?} preview {}", self.vol, self.now.as_ref().map(|n| n.playing), crate::agent_win::preview_visible() as u8);
+        let _ = writeln!(o, "vol {:?} playing {:?}", self.vol, self.now.as_ref().map(|n| n.playing));
         for (i, it) in self.items.iter().enumerate() {
             let (hx, hw) = self.hit.get(i).copied().unwrap_or((l.centers[i], 0.0));
             let pend = if let Kind::App(k) = &it.kind { format!(" pend {:?} rows {}", self.pend_dot(k), self.pend_rows(k).len()) } else { String::new() };
             let _ = writeln!(o, "item {i} {:?} c {} hw {} pop {} lift {}{pend}", it.kind, hx, hw, it.pop.x, it.lift.x);
         }
         if let Some(p) = &self.panel { let _ = writeln!(o, "panel {:?} {:?} t {}", p.kind, p.rect, p.t.x); }
+        if let (Some(p), Some(n)) = (self.panel.as_ref().filter(|p| p.kind == PanelKind::Media), &self.now) {
+            let _ = writeln!(o, "media playing {} at {:?} players {:?} areas {:?}", n.playing, self.media_time().map(|t| t.now(n.playing, now_filetime()) / 10_000_000), n.players, p.hits.iter().map(|h| &h.1).collect::<Vec<_>>());
+        }
+        let _ = writeln!(o, "taskband progress {:?} overlays {:?}", self.progress, self.overlays.keys().collect::<Vec<_>>());
         let _ = writeln!(o, "trash {} {} {}", self.trash.0, self.trash.1, self.bin_probe());
         if let Some(lc) = &self.launcher { let _ = writeln!(o, "{}", launcher::probe_line(lc)); }
         if let Some(a) = &self.ajustes { let _ = writeln!(o, "{}", ajustes::probe_line(a)); }
         let _ = writeln!(o, "music now {:?} song {:?} beab {} dancing {:?} claude {:?}", self.now.as_ref().map(|n| (&n.title, &n.app, &n.spotify)), self.song, self.dance_beab, self.clawd.as_ref().map(|c| c.0.dancing()), self.claude.as_ref().map(|c| (&c.label, c.idle)));
         if self.panel_is(PanelKind::Pend) { let _ = writeln!(o, "pend panel {:?} {:?}", self.pend_key, self.panel.as_ref().map(|p| p.rect)); }
+        let _ = writeln!(o, "reveals ms {:?} edge {}", self.reveals, crate::edge::stats());
         if let Some(r) = self.alert_rect() { let _ = writeln!(o, "alerta {r:?}"); }
+        if self.panel_is(PanelKind::Sound) { let _ = writeln!(o, "mix {}", self.mix_probe()); }
+        o.push_str(&self.notes_state());
+        if !self.shelf.files.is_empty() || self.panel_is(PanelKind::Shelf) { let _ = writeln!(o, "shelf {:?} busy {:?} areas {:?}", self.shelf.files, self.shelf.busy, self.panel.as_ref().map(|p| p.hits.iter().map(|h| &h.1).collect::<Vec<_>>())); }
+        if let Some(m) = self.menu_probe() { let _ = writeln!(o, "{m}"); }
         let _ = std::fs::write(dir.join("dock-probe.txt"), o);
     }
 
     pub fn settled(&mut self) {
         self.moving = false;
         self.set_region(); // the window stops taking clicks above the pill (or at all, once hidden)
+        // a burst of work just ended (the Start panel, the Ajustes, a list of apps): its freed pages go back, at most twice a minute
+        if self.tidied.elapsed().as_secs() >= 30 { self.tidied = Instant::now(); crate::tidy(); }
     }
 
     // ---------- reveal / conceal ----------
@@ -1355,7 +1581,7 @@ impl Dock {
     /// The dock is in use and must stay up: hovered, called from the edge, a panel, a drag, a right-click menu, or the
     /// window previews being looked at (2026-12-08: it slid away under the previews and under its own menus).
     fn in_use(&self) -> bool {
-        self.hot || self.hovering || self.panel.is_some() || self.reo.is_some() || self.menu_open || crate::agent_win::preview_visible()
+        self.hot || self.hovering || self.panel.is_some() || self.reo.is_some() || self.menu_open()
     }
 
     /// Presença: the one rule for the dock being up (2026-12-10; it used to be decided in several places, each with its
@@ -1368,6 +1594,8 @@ impl Dock {
     /// A game in front takes the edge away (edge.rs is off), so only a panel or a menu keeps it up there.
     fn wants_up(&self) -> bool {
         self.launcher.is_some() || self.alerta.is_some() || self.in_use() || !self.covered() || (self.near && self.hide.to == 0.0)
+            // Claude asking: up over a maximized window too, never over a game or full screen
+            || (self.ask_ui.is_some() && !self.game && !self.fullscreen)
     }
 
     fn sync_reveal(&mut self) {
@@ -1419,7 +1647,6 @@ impl Dock {
         self.send("hidden");
         let _ = self.bin_draw();
         self.hide.set(1.0, false);
-        unsafe { SetTimer(self.hwnd, T_TRIM, 30_000, None); }
         self.grow.tune(SHRINK);
         self.grow.set(INHALE, false);
         for it in &mut self.items { it.pop.tune(POP_OUT); it.pop.set(0.0, false); }
@@ -1436,13 +1663,21 @@ impl Dock {
                     for a in &apps { if a.active || a.wins.is_empty() { self.attn.remove(&a.key); } } // looked at it / closed it
                     self.attn.retain(|k| apps.iter().any(|a| &a.key == k));
                     self.apps = apps;
+                    let open = |h: &i64| unsafe { IsWindow(HWND(*h as _)) }.as_bool();
+                    self.progress.retain(|h, _| open(h));
+                    self.overlays.retain(|h, _| open(h));
+                    self.wins_refresh();
                 }
-                Msg::Icon { key, w, h, px } => match self.gfx.pixels_brush(&self.c, &px, w, h) {
+                Msg::Icon { key, w, h, px } => match { if let Some(t) = wins_ui::icon_tint(&px) { self.tints.insert(key.clone(), t); } self.gfx.pixels_brush(&self.c, &px, w, h) } {
                     Ok(b) => {
                         let start = key.starts_with('@'); // an icon for the Start panel's grid
                         self.app_icons.insert(key.clone(), b);
                         if start {
                             self.launcher_icon(&key);
+                            self.mix_icon(&key);
+                            if self.panel_is(PanelKind::Shelf) && key.strip_prefix("@file:").is_some_and(|p| self.shelf.files.iter().any(|e| e.path == p)) { self.panel_rebuild(PanelKind::Shelf); }
+                            // a player's icon, asked for as the media panel opened
+                            if self.panel_is(PanelKind::Media) && self.now.as_ref().is_some_and(|n| n.players.iter().any(|p| p.app == key[1..])) { self.panel_rebuild(PanelKind::Media); }
                             // the Start panel's icons come in a burst: a few per frame, the rest next frame (a burst made
                             // one 12 ms frame mid-way through the opening, stress test 2026-12-10)
                             grid_icons += 1;
@@ -1478,6 +1713,7 @@ impl Dock {
                 }
                 Msg::Chrome { maxed } => { self.maxed = maxed; self.sync_reveal(); continue; }
                 Msg::Hot(h) => {
+                    if h && !self.hot && self.hide.to != 0.0 { self.hot_at = Some(Instant::now()); }
                     self.hot = h;
                     // pushed against another monitor's bottom edge: the dock moves there
                     let m = crate::edge::hot_monitor();
@@ -1490,8 +1726,8 @@ impl Dock {
                 }
                 // anything full screen (a video, a browser in F11, a slideshow) or a game: the bottom edge is off too, so
                 // the dock never rises over it (2026-12-17: it came up over full-screen videos at the edge)
-                Msg::Fullscreen(on) => { self.fullscreen = on; if on { self.hot = false; self.near = false; } crate::edge::set_enabled(!self.game && !self.fullscreen); self.sync_reveal(); continue; }
-                Msg::Perf { on, game } => { self.perf = on; self.game = game; if game { self.hot = false; self.near = false; } crate::edge::set_enabled(!self.game && !self.fullscreen); self.sync_reveal(); continue; }
+                Msg::Fullscreen(on) => { self.fullscreen = on; if on { self.hot = false; self.near = false; } crate::edge::set_enabled(!self.game && !self.fullscreen); self.sync_reveal(); self.notes_sync(); continue; }
+                Msg::Perf { on, game } => { self.perf = on; self.game = game; if game { self.hot = false; self.near = false; } crate::edge::set_enabled(!self.game && !self.fullscreen); self.sync_reveal(); self.notes_sync(); continue; }
                 Msg::Menu { key, tasks, pinned, wins, can_pin } => {
                     self.jump.insert(key.clone(), (tasks.clone(), can_pin));
                     if self.pending_menu.as_deref() == Some(key.as_str()) {
@@ -1508,7 +1744,17 @@ impl Dock {
                     self.trash = (items, bytes);
                     let _ = self.bin_set_target(bin::fill(items, bytes));
                 }
+                Msg::Files { q, found, listing } => { self.launcher_files(&q, found, listing); continue; }
+                Msg::Listed => { self.launcher_find(); continue; }
+                Msg::Ran { id, lines, code } => { self.launcher_ran(id, lines, code); continue; }
+                Msg::Shelf(n) => { self.shelf_news(n); continue; }
                 Msg::Badges(b) => self.badges = b,
+                Msg::Progress { win, now } => { if now == Progress::default() { self.progress.remove(&win); } else { self.progress.insert(win, now); } }
+                Msg::Overlay { win, icon } => {
+                    match icon.and_then(|(w, h, px)| self.gfx.pixels_brush(&self.c, &px, w, h).ok()) { Some(b) => { self.overlays.insert(win, b); } None => { self.overlays.remove(&win); } }
+                    let key = self.apps.iter().find(|a| a.wins.contains(&win)).map(|a| a.key.clone());
+                    if let Some(it) = key.and_then(|k| self.items.iter_mut().find(|it| it.kind == Kind::App(k.clone()))) { it.sig.clear(); }
+                }
                 Msg::Toasts(t) => { self.toasts = t; self.pend_refresh(); }
                 Msg::StartKey => { self.toggle_launcher(); continue; }
                 Msg::Downloads(d) => { self.pend_downloads(d); self.pend_refresh(); }
@@ -1526,6 +1772,7 @@ impl Dock {
                 }
                 Msg::Batteries(devs) => self.on_batteries(devs),
                 Msg::Claude(st) => self.on_claude(st),
+                Msg::ClaudeAsks(v) => self.on_claude_asks(v),
                 Msg::Omega => { if crate::settings::flag("/dock/omega_pill", true) { self.omega_show(); } continue; }
                 Msg::Settings => { self.on_settings(); continue; }
             }
@@ -1570,18 +1817,23 @@ impl Dock {
         self.refresh();
         let _ = self.relayout();
         self.sync_reveal();
+        // the notes come with their button (at start too: settings arrive once then), and go with it
+        if crate::settings::flag("/dock/show_notes", false) { self.notes_load(); }
+        self.notes_sync();
     }
 
     pub fn on_audio(&mut self) {
+        let mut rows = false; // the panel's list of outputs changed
         if let Some(a) = &mut self.audio {
             let outs = a.outputs();
-            if outs != self.outputs || a.state().is_none() { a.bind(); } // a new default output: follow it
+            rows = outs != self.outputs || a.moved();
+            if outs != self.outputs || a.state().is_none() || a.moved() { a.bind(); } // a new default output: follow it
             self.outputs = outs;
             self.vol = a.state();
         }
         self.write_devices();
         self.refresh();
-        if self.panel_is(PanelKind::Sound) { let _ = self.update_sound_panel(); }
+        if self.panel_is(PanelKind::Sound) { if rows && !self.slider_drag { self.panel_rebuild(PanelKind::Sound); } else { let _ = self.update_sound_panel(); } }
     }
 
     pub fn on_net(&mut self) {
@@ -1590,6 +1842,7 @@ impl Dock {
     }
 
     pub fn on_media(&mut self) {
+        let old = self.now.clone();
         while let Ok(n) = self.media_rx.try_recv() { self.now = n; }
         self.music_check();
         // album art comes with the track now (media.rs), no longer from the agent's 2 s polling
@@ -1601,6 +1854,7 @@ impl Dock {
             _ => {}
         }
         self.refresh();
+        self.media_changed(old);
     }
 
     pub fn on_tray(&mut self) {
@@ -1640,17 +1894,15 @@ impl Dock {
         match id {
             T_CONCEAL => self.conceal(),
             T_AJ_SAVE => self.ajustes_flush(),
-            T_TRIM => unsafe {
-                let _ = KillTimer(self.hwnd, T_TRIM);
-                if self.hide.to == 1.0 { let _ = windows::Win32::System::Threading::SetProcessWorkingSetSize(windows::Win32::System::Threading::GetCurrentProcess(), usize::MAX, usize::MAX); }
-            },
             T_CLOCK => self.clock_tick(),
             T_PREVIEW => self.show_preview(),
             T_TIP => { if let Some(i) = self.hovered { self.show_tip(i); } }
             T_BRIGHT => { if let Some(v) = self.bright { self.send(&format!("brightness {v}")); } }
+            T_MEDIA => self.media_tick(),
+            T_MIX => self.mix_tick(),
             T_NET => { self.on_net(); unsafe { SetTimer(self.hwnd, T_NET, 15_000, None); } }
             T_MENU => { if let Some(k) = self.pending_menu.take() { let pinned = self.app(&k).is_some_and(|a| a.pin.is_some()); let wins = self.app(&k).map_or(0, |a| a.wins.len()); self.app_menu(&k, &[], pinned, wins, false); } }
-            T_PANEL => { if !self.hovering && !self.slider_drag { self.close_panel(); } }
+            T_PANEL => { if !self.hovering && !self.slider_drag { self.close_panel(); self.menu_orphan(); } }
             T_HOLD => self.start_drag(),
             T_RAISE => self.raise_top(false),
             T_OCCLUDE => { if self.near && !self.hovering { self.raise_top(false); } }
@@ -1718,8 +1970,16 @@ impl Dock {
         }
         self.hovered = slot;
         unsafe { let _ = KillTimer(self.hwnd, T_PREVIEW); }
-        self.send("preview -");
         if self.panel_is(PanelKind::Pend) && slot.is_some_and(|i| !matches!(&self.items[i].kind, Kind::App(k) if Some(k) == self.pend_key.as_ref())) { self.close_panel(); }
+        // the windows up and the cursor slides to another app: its windows at once (no wait, like the taskbar), or none
+        if self.panel.as_ref().is_some_and(|p| p.kind == PanelKind::Wins && p.t.to == 1.0) {
+            if let Some(Kind::App(k)) = slot.map(|i| self.items[i].kind.clone()) {
+                if Some(&k) != self.wins_key.as_ref() && !self.wins_open(&k) {
+                    self.close_panel();
+                    if self.pend_open(&k) { self.cards_born = Instant::now(); }
+                }
+            } else if slot.is_some() { self.close_panel(); }
+        }
         let Some(i) = slot else { self.hide_tip(); return };
         let it = &self.items[i];
         let _ = fade(&self.c, &it.hover, h!("Opacity"), 1.0, 140);
@@ -1735,21 +1995,12 @@ impl Dock {
         }
     }
 
-    /// Resting on an open app: the agent shows its windows' live thumbnails (DWM), each with a close X.
+    /// Resting on an app: its windows rise out of the dock (with its pendências under them), or its pendências alone.
     fn show_preview(&mut self) {
         let Some(i) = self.hovered else { return };
         let Kind::App(key) = self.items[i].kind.clone() else { return };
         if self.reo.is_some() || self.launcher.is_some() || self.panel.as_ref().is_some_and(|p| p.t.to == 1.0) { return; }
-        // something pending: its capsule rises first, and the window previews sit above it
-        let lift = if self.pend_open(&key) { self.panel.as_ref().map_or(0.0, |p| p.rect.3 + 8.0 * self.s) } else { 0.0 };
-        if !crate::settings::flag("/dock/previews", true) || self.app(&key).is_none_or(|a| a.wins.is_empty()) { return; }
-        let mut r = RECT::default();
-        unsafe { let _ = GetWindowRect(self.hwnd, &mut r); }
-        let top = r.top + (self.lay.pill_y - top_room(self.s) - lift) as i32;
-        let x = r.left + self.hit[i].0 as i32;
-        self.hide_tip(); // the label would sit under the previews
-        log(&format!("preview {key} {x} {top}"));
-        self.send(&format!("preview {key} {x} {top}"));
+        if !self.wins_open(&key) { self.pend_open(&key); }
     }
 
     /// tray.css bounce: up 9 px at 40% and back, twice (launching an app, an app asking for attention).
@@ -1785,8 +2036,16 @@ impl Dock {
 
     pub fn mouse_move(&mut self, x: f32, y: f32) {
         if self.slider_drag { self.slider_to(x); return; }
+        if self.shelf_move(x, y) { return; }
+        if self.menu_move(x, y) { return; }
         // sliding away: a cursor passing by doesn't call it back (only the bottom edge does)
         if self.hide.to == 1.0 && self.reo.is_none() { return; }
+        if self.ask_at(x, y) {
+            if !self.hovering { self.enter(); }
+            self.hover(None);
+            self.ask_hover(x, y);
+            return;
+        }
         if self.launcher_at(x, y) {
             if !self.hovering { self.enter(); }
             self.hover(None);
@@ -1839,22 +2098,27 @@ impl Dock {
         if self.reo.is_some() || self.slider_drag { return; } // captured: the drag goes on
         self.hovering = false;
         self.launcher_move(-1.0, -1.0);
+        self.menu_leave();
         self.hover(None);
         self.a.set(0.0, false);
         self.kick();
-        if self.panel.is_some() { unsafe { SetTimer(self.hwnd, T_PANEL, 600, None); } }
+        if self.panel.is_some() || self.menu_open() { unsafe { SetTimer(self.hwnd, T_PANEL, 600, None); } }
         self.sync_reveal();
     }
 
     pub fn button_down(&mut self, x: f32, y: f32) {
         if self.alerta.is_some() { self.alert_down(x, y); return; }
+        if self.menu_open() { return; } // it closes, or picks, as the button comes up
+        if self.ask_at(x, y) { return; }
         if self.launcher_at(x, y) { if self.ajustes_active() { self.ajustes_down(x, y); } return; }
-        if let Some(PanelHit::Slider) = self.panel_hit(x, y) {
+        if let Some(hit @ (PanelHit::Slider | PanelHit::Knob(_))) = self.panel_hit(x, y) {
             self.slider_drag = true;
+            self.knob = if let PanelHit::Knob(i) = hit { Some(i) } else { None };
             unsafe { SetCapture(self.hwnd); }
             self.slider_to(x);
             return;
         }
+        if let Some(PanelHit::Shelf(h)) = self.panel_hit(x, y) { self.shelf_down(h, x, y); return; }
         if !self.in_dock(x, y) || self.panel.as_ref().is_some_and(|p| { let (px, py, pw, ph) = p.rect; x >= px && x <= px + pw && y >= py && y <= py + ph }) { return; }
         let Some(i) = slot_at(&self.hit, x) else { return };
         // every item can be dragged: moving the cursor, or holding the button, picks it up
@@ -1872,7 +2136,6 @@ impl Dock {
         unsafe { let _ = KillTimer(self.hwnd, T_HOLD); }
         self.hide_tip();
         self.hover(None);
-        self.send("preview -");
         if self.panel.is_some() { self.close_panel(); }
         self.a.set(0.0, false);
         if let Some(it) = self.items.iter_mut().find(|it| it.kind == kind) { it.lift.set(1.0, false); }
@@ -1943,7 +2206,8 @@ impl Dock {
     /// come. A hold lets go (nothing happens), a slider stops, a drag lands where it is.
     pub fn capture_lost(&mut self) {
         if self.alerta.is_some() { self.alert_up(); }
-        self.slider_drag = false;
+        if std::mem::take(&mut self.slider_drag) { self.seek = None; }
+        self.shelf_up();
         if let Some(r) = self.reo.take() {
             unsafe { let _ = KillTimer(self.hwnd, T_HOLD); }
             if r.dragging { self.drop_item(r); }
@@ -1953,7 +2217,10 @@ impl Dock {
     /// Left button up: ends a drag, or clicks what is under the cursor.
     pub fn click(&mut self, x: f32, y: f32) {
         if self.alerta.is_some() { self.alert_up(); return; }
-        if self.slider_drag { self.slider_drag = false; unsafe { let _ = ReleaseCapture(); } return; }
+        if self.menu_click(x, y) { return; }
+        if self.ask_click(x, y) { return; }
+        if self.shelf_up() { unsafe { let _ = ReleaseCapture(); } } // pressed and let go in place: a click
+        if self.slider_drag { self.media_drop(); self.slider_drag = false; unsafe { let _ = ReleaseCapture(); } return; }
         if let Some(r) = self.reo.take() {
             unsafe { let _ = ReleaseCapture(); let _ = KillTimer(self.hwnd, T_HOLD); }
             if r.dragging { self.drop_item(r); return; }
@@ -1963,7 +2230,6 @@ impl Dock {
         if !self.in_dock(x, y) { return; }
         if self.panel.as_ref().is_some_and(|p| { let (px, py, pw, ph) = p.rect; x >= px && x <= px + pw && y >= py && y <= py + ph }) { return; }
         let Some(i) = slot_at(&self.hit, x) else { return };
-        self.send("preview -");
         let (shift, ctrl) = unsafe { (GetKeyState(VK_SHIFT.0 as i32) < 0, GetKeyState(VK_CONTROL.0 as i32) < 0) };
         match self.items[i].kind.clone() {
             Kind::Start => self.toggle_launcher(),
@@ -1983,13 +2249,15 @@ impl Dock {
                 }
             }
             Kind::Trash => self.send("trashopen"),
-            Kind::Art => self.send("mediaapp"),
-            Kind::Play => { if let Some(m) = &self.media { m.toggle(); } }
+            Kind::Art => self.media_panel(),
+            Kind::Play => self.media_send(crate::media::Cmd::Toggle),
             Kind::More => self.toggle_panel(PanelKind::Tray),
             Kind::Net => self.send("quick"),
             Kind::Vol => self.toggle_panel(PanelKind::Sound),
             Kind::Drive => { if let Some((l, _)) = self.drives.last().cloned() { self.send(&format!("opendrive {l}")); } }
             Kind::Capture => unsafe { ShellExecuteW(self.hwnd, w!("open"), w!("ms-screenclip:"), None, None, SW_SHOWNORMAL); },
+            Kind::Notes => self.notes_button(),
+            Kind::Shelf => self.shelf_panel(),
             Kind::Clock => self.send("notif"),
             Kind::Batt(_) | Kind::BattMore | Kind::BattNone => unsafe { ShellExecuteW(self.hwnd, w!("open"), w!("ms-settings:bluetooth"), None, None, SW_SHOWNORMAL); },
             Kind::Desk => self.send("showdesktop"),
@@ -2003,12 +2271,11 @@ impl Dock {
     }
 
     pub fn right_click(&mut self, x: f32, y: f32) {
-        if self.alerta.is_some() { return; }
+        if self.alerta.is_some() || self.menu_right_click(x, y) { return; }
         if self.launcher_at(x, y) { self.launcher_right_click(x, y); return; }
         if let Some(hit) = self.panel_hit(x, y) { self.panel_click(hit, Click::Right); return; }
         if !self.in_dock(x, y) { return; }
         let Some(i) = slot_at(&self.hit, x) else { return };
-        self.send("preview -");
         self.hide_tip();
         match self.items[i].kind.clone() {
             Kind::App(key) => {
@@ -2028,15 +2295,18 @@ impl Dock {
             Kind::Drive => { if let Some((l, _)) = self.drives.last().cloned() { self.send(&format!("eject {l}")); } }
             Kind::Vol => { if let Some(a) = &self.audio { a.toggle_mute(); } }
             Kind::Start => self.start_menu(),
+            Kind::Notes => self.notes_menu(),
             _ => {}
         }
     }
 
     pub fn middle_click(&mut self, x: f32, y: f32) {
+        if self.menu_click(x, y) { return; }
         if !self.in_dock(x, y) { return; }
         let Some(i) = slot_at(&self.hit, x) else { return };
         match self.items[i].kind.clone() {
             Kind::App(key) => { self.send(&format!("open {key}")); self.bounce(i); }
+            Kind::Notes => self.notes_new(),
             Kind::Vol => { if let Some(a) = &self.audio { a.toggle_mute(); } }
             _ => {}
         }
@@ -2044,10 +2314,25 @@ impl Dock {
 
     /// Wheel: an app with several windows steps through them; the speaker sets the volume (2 per notch); the sun the
     /// monitor's brightness (5 per notch). `x` window px; `delta` > 0 = up.
+    fn vol_wheel(&self, up: bool) {
+        if let (Some(a), Some((v, _))) = (&self.audio, self.vol) { a.set_volume(if up { v.saturating_add(2).min(100) } else { v.saturating_sub(2) }); }
+    }
+
     pub fn wheel(&mut self, x: f32, y: f32, delta: i16) {
+        if self.menu_open() { return; }
         if self.launcher_at(x, y) { self.launcher_wheel(delta); return; }
-        let Some(i) = slot_at(&self.hit, x) else { return };
         let up = delta > 0;
+        // over the panel the wheel is its row's, not the dock's item under it
+        if self.panel_is(PanelKind::Sound) && self.panel.as_ref().is_some_and(|p| y < p.rect.1 + p.rect.3) {
+            match self.panel_hit(x, y) {
+                Some(PanelHit::Knob(i) | PanelHit::Mute(Some(i))) => self.mix_wheel(i, up),
+                Some(PanelHit::Slider | PanelHit::Mute(None)) => self.vol_wheel(up),
+                _ => {}
+            }
+            return;
+        }
+        if self.panel_is(PanelKind::Shelf) && self.panel_has(x, y) { self.shelf_wheel(up); return; }
+        let Some(i) = slot_at(&self.hit, x) else { return };
         match self.items[i].kind.clone() {
             Kind::App(key) => {
                 let Some(app) = self.app(&key).cloned() else { return };
@@ -2057,14 +2342,9 @@ impl Dock {
                 let cur = self.cycle.get(&key).copied().unwrap_or(0) as i64;
                 let next = (cur + if up { -1 } else { 1 }).rem_euclid(n) as usize;
                 self.cycle.insert(key, next);
-                self.send("preview -");
                 self.send(&format!("focus {}", app.wins[next]));
             }
-            Kind::Vol => {
-                if let (Some(a), Some((v, _))) = (&self.audio, self.vol) {
-                    a.set_volume(if up { v.saturating_add(2).min(100) } else { v.saturating_sub(2) });
-                }
-            }
+            Kind::Vol => self.vol_wheel(up),
             Kind::Bright => {
                 let v = self.bright.unwrap_or(50) as i32;
                 let nv = (((v + if up { 5 } else { -5 }) as f32 / 5.0).round() as i32 * 5).clamp(0, 100) as u8;
@@ -2077,66 +2357,31 @@ impl Dock {
         }
     }
 
-    // ---------- menus (native, dark) ----------
-
-    fn popup(&mut self, items: &[(usize, String, bool)]) -> usize {
-        self.menu_open = true;
-        let cmd = self.popup_inner(items);
-        self.menu_open = false;
-        self.sync_reveal();
-        cmd
-    }
-    fn popup_inner(&self, items: &[(usize, String, bool)]) -> usize {
-        unsafe {
-            let Ok(m) = CreatePopupMenu() else { return 0 };
-            for (id, text, checked) in items {
-                if *id == 0 {
-                    let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-                } else {
-                    let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
-                    let _ = AppendMenuW(m, if *checked { MF_STRING | MF_CHECKED } else { MF_STRING }, *id, PCWSTR(w.as_ptr()));
-                }
-            }
-            let mut p = POINT::default();
-            let _ = GetCursorPos(&mut p);
-            let _ = SetForegroundWindow(self.hwnd); // without it the menu doesn't close on a click elsewhere
-            let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_CENTERALIGN | TPM_NONOTIFY, p.x, p.y - (8.0 * self.s) as i32, 0, self.hwnd, None).0 as usize;
-            let _ = DestroyMenu(m);
-            cmd
-        }
-    }
+    // ---------- menus (menu_ui.rs) ----------
 
     /// tray.js onMenu: the app's own jump-list tasks, then new window (unless it has its own), close, pin.
     fn app_menu(&mut self, key: &str, tasks: &[(String, String)], pinned: bool, wins: usize, can_pin: bool) {
-        let mut items: Vec<(usize, String, bool)> = tasks.iter().enumerate().map(|(i, (_, t))| (100 + i, t.clone(), false)).collect();
-        if !items.is_empty() { items.push((0, String::new(), false)); }
-        if !tasks.iter().any(|(_, t)| t.eq_ignore_ascii_case("nova janela")) { items.push((1, "Nova janela".into(), false)); }
-        if wins > 0 { items.push((2, if wins > 1 { format!("Fechar {wins} janelas") } else { "Fechar janela".into() }, false)); }
-        if pinned { items.push((3, "Desafixar do dock".into(), false)); } else if can_pin { items.push((4, "Fixar no dock".into(), false)); }
-        match self.popup(&items) {
-            0 => {}
-            1 => self.send(&format!("open {key}")),
-            2 => self.send(&format!("close {key}")),
-            3 => self.send(&format!("unpin {key}")),
-            4 => self.send(&format!("pin {key}")),
-            n if n >= 100 => { if let Some((id, _)) = tasks.get(n - 100) { self.send(&format!("jl {id}")); } }
-            _ => {}
-        }
+        let send = |icon, text: String, cmd: String| row(icon, text, move |d| d.send(&cmd));
+        let mut rows: Vec<_> = tasks.iter().map(|(id, t)| send("chevron", t.clone(), format!("jl {id}"))).collect();
+        if !rows.is_empty() { rows.push(None); }
+        if !tasks.iter().any(|(_, t)| t.eq_ignore_ascii_case("nova janela")) { rows.push(send("window", "Nova janela".into(), format!("open {key}"))); }
+        if wins > 0 { rows.push(send("close", if wins > 1 { format!("Fechar {wins} janelas") } else { "Fechar janela".into() }, format!("close {key}"))); }
+        if pinned { rows.push(send("unpin", "Desafixar do dock".into(), format!("unpin {key}"))); } else if can_pin { rows.push(send("pin", "Fixar no dock".into(), format!("pin {key}"))); }
+        self.menu_show(Some(&Kind::App(key.to_owned())), rows);
     }
 
     fn start_menu(&mut self) {
-        let mut items = vec![(3, "Personalizar o Omega…".to_owned(), false)];
-        if !self.order.is_empty() { items.push((4, "Restaurar a ordem da barra".into(), false)); }
-        items.extend([(0, String::new(), false), (5, "Menu Iniciar do Windows".to_owned(), false), (1, "Gerenciador de Tarefas".to_owned(), false), (2, "Configurações".into(), false), (0, String::new(), false), (9, "Sair do dock nativo".into(), false)]);
-        match self.popup(&items) {
-            5 => self.send("startmenu"),
-            3 => self.ajustes_open(ajustes::Sec::Root),
-            4 => { self.order.clear(); order::save(&[]); self.refresh(); }
-            1 => self.send("taskmgr"),
-            2 => unsafe { ShellExecuteW(self.hwnd, w!("open"), w!("ms-settings:"), None, None, SW_SHOWNORMAL); },
-            9 => unsafe { let _ = DestroyWindow(self.hwnd); },
-            _ => {}
-        }
+        let mut rows = vec![row("gear", "Personalizar o Omega…", |d| d.ajustes_open(ajustes::Sec::Root))];
+        if !self.order.is_empty() { rows.push(row("aj-dock", "Restaurar a ordem da barra", |d| { d.order.clear(); order::save(&[]); d.refresh(); })); }
+        rows.extend([
+            None,
+            row("start", "Menu Iniciar do Windows", |d| d.send("startmenu")),
+            row("aj-live", "Gerenciador de Tarefas", |d| d.send("taskmgr")),
+            row("w-system", "Configurações", |d| d.send("shellopen ms-settings:")),
+            None,
+            row("exit", "Sair do dock nativo", |d| unsafe { let _ = PostMessageW(d.hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)); }),
+        ]);
+        self.menu_show(Some(&Kind::Start), rows);
     }
 
     // ---------- panels: tray icons, sound ----------
@@ -2148,11 +2393,12 @@ impl Dock {
         if self.launcher.is_some() { self.close_launcher(); }
         // the same kind still closing: built again in place, its spring turns around (no drop to nothing first)
         if !self.panel_is(k) { self.close_panel_now(); }
+        if k == PanelKind::Sound { self.mix_open(); }
         if self.build_panel(k).is_err() { self.panel = None; return; }
         self.last = Instant::now(); // the build's time isn't a frame: no skip
         if let Some(p) = &mut self.panel { p.t.set(1.0, false); }
+        self.cards_born = Instant::now();
         self.hide_tip();
-        self.send("preview -");
         self.set_region();
         self.refresh(); // the chevron turns
         self.kick();
@@ -2177,12 +2423,18 @@ impl Dock {
         let s = self.s;
         let c = self.c.clone();
         let t = self.panel.as_ref().map_or_else(|| Spring::new(PANEL_SPRING, 0.002), |p| p.t);
-        if let Some(old) = self.panel.take() { if let Ok(ch) = self.root.Children() { let _ = ch.Remove(&old.vis); } }
+        // the same windows built again: their thumbnails carry over (no blink)
+        let (mut old_thumbs, old_wins) = (Vec::new(), self.wins_shown.clone());
+        if let Some(mut old) = self.panel.take() {
+            if old.kind == PanelKind::Wins && k == PanelKind::Wins { old_thumbs = std::mem::take(&mut old.thumbs); }
+            if let Ok(ch) = self.root.Children() { let _ = ch.Remove(&old.vis); }
+        }
         let vis = c.CreateContainerVisual()?;
         let bg = c.CreateSpriteVisual()?;
         vis.Children()?.InsertAtTop(&bg)?;
         let mut hits = Vec::new();
-        let mut sound = None;
+        let (mut cards, mut thumbs) = (Vec::new(), Vec::new());
+        let mut slider = None;
         let (w, h);
         match k {
             PanelKind::Tray => {
@@ -2190,72 +2442,44 @@ impl Dock {
                 (w, h) = (pw, ph);
             }
             PanelKind::Pend => {
-                let (pw, ph) = self.pend_build(&vis, &mut hits)?;
+                let (pw, ph) = self.pend_build(&vis, &mut hits, &mut cards)?;
                 (w, h) = (pw, ph);
             }
+            PanelKind::Wins => {
+                let (pw, ph) = self.wins_build(&vis, &mut hits, &mut cards, &mut thumbs, old_thumbs, &old_wins)?;
+                (w, h) = (pw, ph);
+            }
+            PanelKind::Media => (w, h, slider) = self.media_build(&vis, &mut hits)?,
+            PanelKind::Shelf => (w, h) = self.shelf_build(&vis, &mut hits)?,
             PanelKind::Sound => {
-                // .snd: 288 wide, the volume row, then the outputs (one click from headset to monitor)
+                // .snd: 288 wide, the volume row, each app's and the microphone's (mix_ui.rs), then the outputs
                 let outs = if self.outputs.len() >= 2 { self.outputs.clone() } else { Vec::new() };
                 w = 288.0 * s;
-                h = if outs.is_empty() { 44.0 * s } else { (46.0 + outs.len() as f32 * 37.0 - 2.0 + 10.0) * s };
-                solid(&c, &bg, MATERIAL, w, h, 20.0 * s)?;
+                let below = 44.0 + self.mix.len() as f32 * mix_ui::ROW;
+                let alone = outs.is_empty() && self.mix.is_empty();
+                h = s * if alone { 44.0 } else if outs.is_empty() { below + 6.0 } else { below + 2.0 + outs.len() as f32 * 37.0 + 8.0 };
+                // the dock's own glass; alone (no outputs to pick) a pill like the dock itself
+                self.glass(&vis, w, h, if alone { h / 2.0 } else { 22.0 * s })?;
                 let ic = c.CreateSpriteVisual()?;
                 ic.SetSize(v2(17.0 * s, 17.0 * s))?;
                 ic.SetOffset(v3(16.0 * s, 15.0 * s))?;
                 vis.Children()?.InsertAtTop(&ic)?;
                 let (tx, tw) = (43.0 * s, w - 43.0 * s - 52.0 * s);
-                let track = c.CreateSpriteVisual()?;
-                solid(&c, &track, Rgba(255, 255, 255, 0.16), tw, 6.0 * s, 3.0 * s)?;
-                track.SetOffset(v3(tx, 21.0 * s))?;
-                vis.Children()?.InsertAtTop(&track)?;
-                let fill = c.CreateSpriteVisual()?;
-                fill.SetBrush(&c.CreateColorBrushWithColor(TEXT.ui())?)?;
-                fill.SetOffset(v3(tx, 21.0 * s))?;
-                vis.Children()?.InsertAtTop(&fill)?;
-                let thumb = c.CreateSpriteVisual()?;
-                solid(&c, &thumb, Rgba(255, 255, 255, 1.0), 16.0 * s, 16.0 * s, 8.0 * s)?;
-                vis.Children()?.InsertAtTop(&thumb)?;
+                let (fill, thumb) = self.slider(&vis, tx, 21.0 * s, tw)?;
                 let value = c.CreateSpriteVisual()?;
                 value.SetOffset(v3(w - 42.0 * s, 15.0 * s))?;
                 vis.Children()?.InsertAtTop(&value)?;
                 hits.push(((tx - 8.0 * s, 8.0 * s, tw + 16.0 * s, 30.0 * s), PanelHit::Slider, None));
-                sound = Some(SoundParts { speaker: ic, fill, thumb, value, track_x: tx, track_w: tw });
+                hits.push(((8.0 * s, 8.0 * s, 26.0 * s, 30.0 * s), PanelHit::Mute(None), None));
+                let knobs = self.mix_build(&vis, &mut hits, 44.0, w)?;
+                slider = Some(SliderParts { lead: ic, fill, thumb, tail: value, track_x: tx, track_y: 21.0 * s, track_w: tw });
                 let cur = self.audio.as_ref().map(|a| a.default_id.clone()).unwrap_or_default();
                 for (n, o) in outs.iter().enumerate() {
-                    let y = (46.0 + n as f32 * 37.0) * s;
-                    let (rx, rw, rh) = (12.0 * s, w - 24.0 * s, 35.0 * s);
-                    let hover = c.CreateSpriteVisual()?;
-                    solid(&c, &hover, Rgba(255, 255, 255, 0.07), rw, rh, 12.0 * s)?;
-                    hover.SetOffset(v3(rx, y))?;
-                    hover.SetOpacity(0.0)?;
-                    vis.Children()?.InsertAtTop(&hover)?;
-                    if let Some(b) = self.svg(icons::out_icon(&o.name), 16.0, TEXT2) {
-                        let sp = c.CreateSpriteVisual()?;
-                        sp.SetBrush(&b)?;
-                        sp.SetSize(v2(16.0 * s, 16.0 * s))?;
-                        sp.SetOffset(v3(rx + 10.0 * s, y + 9.5 * s))?;
-                        vis.Children()?.InsertAtTop(&sp)?;
-                    }
-                    let name_w = rw - 72.0 * s;
-                    if let Ok(b) = self.gfx.text_brush(&c, name_w as u32, (20.0 * s) as u32, s, -1, &[Line { text: &icons::out_name(&o.name), size: 13.0, bold: false, color: TEXT, top: 1.0 }]) {
-                        let sp = c.CreateSpriteVisual()?;
-                        sp.SetBrush(&b)?;
-                        sp.SetSize(v2(name_w, 20.0 * s))?;
-                        sp.SetOffset(v3(rx + 36.0 * s, y + 8.0 * s))?;
-                        vis.Children()?.InsertAtTop(&sp)?;
-                    }
-                    if o.id == cur {
-                        if let Some(b) = self.svg("check", 16.0, BLUE) {
-                            let sp = c.CreateSpriteVisual()?;
-                            sp.SetBrush(&b)?;
-                            sp.SetSize(v2(16.0 * s, 16.0 * s))?;
-                            sp.SetOffset(v3(rx + rw - 26.0 * s, y + 9.5 * s))?;
-                            vis.Children()?.InsertAtTop(&sp)?;
-                        }
-                    }
-                    hits.push(((rx, y, rw, rh), PanelHit::Output(o.id.clone()), Some(hover)));
+                    let icon = self.svg(icons::out_icon(&o.name), 16.0, TEXT2);
+                    let (area, hover) = self.panel_row(&vis, (below + 2.0 + n as f32 * 37.0) * s, w, icon, &icons::out_name(&o.name), o.id == cur)?;
+                    hits.push((area, PanelHit::Output(o.id.clone()), Some(hover)));
                 }
-                self.panel = Some(Panel { kind: k, vis: vis.clone(), rect: (0.0, 0.0, w, h), hits, t, sound });
+                self.panel = Some(Panel { kind: k, vis: vis.clone(), rect: (0.0, 0.0, w, h), hits, t, slider, knobs, cards, thumbs });
                 let x = (self.lay.pill_x + self.lay.pill_w - w).max(4.0 * s);
                 let y = self.lay.pill_y - 8.0 * s - h;
                 if let Some(p) = &mut self.panel { p.rect = (x, y, w, h); }
@@ -2264,11 +2488,20 @@ impl Dock {
                 vis.SetOffset(v3(x, y))?;
                 vis.SetOpacity(t.x)?;
                 self.root.Children()?.InsertAtTop(&vis)?;
+                for i in 0..self.mix.len() { self.mix_paint(i)?; }
                 return self.update_sound_panel();
             }
         }
-        // the pendência capsule rises out of its own icon; the others sit over the pill's right end
-        let (x, cx) = if k.stretch() { (self.lay.pill_x + self.lay.pill_w / 2.0 - w / 2.0, w / 2.0) } else { ((self.lay.pill_x + self.lay.pill_w - w).max(4.0 * s), w) };
+        // the pendência capsule rises out of its own icon; the windows float over theirs; the others sit over the pill's right end
+        let (x, cx) = if k.stretch() {
+            (self.lay.pill_x + self.lay.pill_w / 2.0 - w / 2.0, w / 2.0)
+        } else if matches!(k, PanelKind::Wins | PanelKind::Media | PanelKind::Shelf) {
+            let over = match k { PanelKind::Media => Some(Kind::Art), PanelKind::Shelf => Some(Kind::Shelf), _ => self.wins_key.clone().map(Kind::App) };
+            let ix = over.map_or(self.lay.pill_x + self.lay.pill_w / 2.0, |kind| self.icon_x(&kind));
+            let x = (ix - w / 2.0).clamp(4.0 * s, (self.lay.win_w as f32 - w - 4.0 * s).max(4.0 * s));
+            self.glass(&vis, w, h, 24.0 * s)?;
+            (x, (ix - x).clamp(0.0, w))
+        } else { ((self.lay.pill_x + self.lay.pill_w - w).max(4.0 * s), w) };
         // the pendências sit in the dock grown upward (no gap); the others float a little above it
         let y = if k.stretch() { self.lay.pill_y - h } else { self.lay.pill_y - 8.0 * s - h };
         vis.SetSize(v2(w, h))?;
@@ -2276,8 +2509,52 @@ impl Dock {
         vis.SetOffset(v3(x, y))?;
         vis.SetOpacity(t.x)?;
         self.root.Children()?.InsertAtTop(&vis)?;
-        self.panel = Some(Panel { kind: k, vis, rect: (x, y, w, h), hits, t, sound });
+        self.panel = Some(Panel { kind: k, vis, rect: (x, y, w, h), hits, t, slider, knobs: Vec::new(), cards, thumbs });
+        if k == PanelKind::Media { self.media_slider()?; }
         Ok(())
+    }
+
+    /// A slider's track, fill and thumb into a panel, its bar at `y` (slider_set puts it at a value).
+    fn slider(&self, vis: &ContainerVisual, x: f32, y: f32, w: f32) -> Result<(SpriteVisual, SpriteVisual)> {
+        let (s, c) = (self.s, &self.c);
+        let (track, fill, thumb) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+        solid(c, &track, Rgba(255, 255, 255, 0.16), w, 6.0 * s, 3.0 * s)?;
+        track.SetOffset(v3(x, y))?;
+        fill.SetBrush(&wins_ui::wash(c, Rgba(0x2F, 0x7B, 0xF6, 1.0), 1.0, Rgba(0x7C, 0xB8, 0xFF, 1.0), true)?)?;
+        fill.SetOffset(v3(x, y))?;
+        solid(c, &thumb, Rgba(255, 255, 255, 1.0), 16.0 * s, 16.0 * s, 8.0 * s)?;
+        for v in [&track, &fill, &thumb] { vis.Children()?.InsertAtTop(v)?; }
+        Ok((fill, thumb))
+    }
+    /// `k` 0..1
+    fn slider_set(&self, sp: &SliderParts, k: f32) -> Result<()> {
+        let (s, w) = (self.s, sp.track_w * k.clamp(0.0, 1.0));
+        sp.fill.SetSize(v2(w, 6.0 * s))?;
+        sp.fill.SetClip(&rounded_clip(&self.c, w.max(0.1), 6.0 * s, 3.0 * s)?)?;
+        sp.thumb.SetOffset(v3(sp.track_x + w - 8.0 * s, sp.track_y - 5.0 * s))
+    }
+
+    /// A row of a panel's list at `y`: an icon, a name, a check on the one in use. Its area and its hover light.
+    fn panel_row(&mut self, vis: &ContainerVisual, y: f32, w: f32, icon: Option<CompositionBrush>, name: &str, on: bool) -> Result<((f32, f32, f32, f32), SpriteVisual)> {
+        let (s, c) = (self.s, self.c.clone());
+        let (rx, rw, rh) = (12.0 * s, w - 24.0 * s, 35.0 * s);
+        let hover = c.CreateSpriteVisual()?;
+        solid(&c, &hover, Rgba(255, 255, 255, 0.07), rw, rh, 12.0 * s)?;
+        hover.SetOffset(v3(rx, y))?;
+        hover.SetOpacity(0.0)?;
+        vis.Children()?.InsertAtTop(&hover)?;
+        let name_w = rw - 72.0 * s;
+        let text = self.gfx.text_brush(&c, name_w as u32, (20.0 * s) as u32, s, -1, &[Line { text: name, size: 13.0, bold: false, color: TEXT, top: 1.0 }]).ok().and_then(|b| b.cast().ok());
+        let check = if on { self.svg("check", 16.0, BLUE) } else { None };
+        for (b, x, dy, bw, bh) in [(icon, 10.0 * s, 9.5, 16.0 * s, 16.0), (text, 36.0 * s, 8.0, name_w, 20.0), (check, rw - 26.0 * s, 9.5, 16.0 * s, 16.0)] {
+            let Some(b) = b else { continue };
+            let sp = c.CreateSpriteVisual()?;
+            sp.SetBrush(&b)?;
+            sp.SetSize(v2(bw, bh * s))?;
+            sp.SetOffset(v3(rx + x, y + dy * s))?;
+            vis.Children()?.InsertAtTop(&sp)?;
+        }
+        Ok(((rx, y, rw, rh), hover))
     }
 
     /// The sound panel's live parts: speaker icon, slider, value.
@@ -2287,28 +2564,29 @@ impl Dock {
         let s = self.s;
         let icon = self.svg(if muted || v == 0 { "mute" } else { "volume" }, 17.0, TEXT2);
         let value = self.gfx.text_brush(&self.c, (26.0 * s) as u32, (18.0 * s) as u32, s, 1, &[Line { text: &shown.to_string(), size: 12.0, bold: true, color: TEXT, top: 0.0 }]).ok();
-        let Some(sp) = self.panel.as_ref().and_then(|p| p.sound.as_ref()) else { return Ok(()) };
-        if let Some(b) = icon { sp.speaker.SetBrush(&b)?; }
-        let fw = sp.track_w * shown as f32 / 100.0;
-        sp.fill.SetSize(v2(fw, 6.0 * s))?;
-        sp.fill.SetClip(&rounded_clip(&self.c, fw.max(0.1), 6.0 * s, 3.0 * s)?)?;
-        sp.thumb.SetOffset(v3(sp.track_x + fw - 8.0 * s, 16.0 * s))?;
+        let Some(sp) = self.panel.as_ref().and_then(|p| p.slider.as_ref()) else { return Ok(()) };
+        if let Some(b) = icon { sp.lead.SetBrush(&b)?; }
+        self.slider_set(sp, shown as f32 / 100.0)?;
         if let Some(b) = value {
-            sp.value.SetBrush(&b)?;
-            sp.value.SetSize(v2(26.0 * s, 18.0 * s))?;
+            sp.tail.SetBrush(&b)?;
+            sp.tail.SetSize(v2(26.0 * s, 18.0 * s))?;
         }
         Ok(())
     }
 
     fn slider_to(&mut self, x: f32) {
         let Some(p) = &self.panel else { return };
-        let Some(sp) = &p.sound else { return };
-        let v = (((x - p.rect.0 - sp.track_x) / sp.track_w) * 100.0).round().clamp(0.0, 100.0) as u8;
+        let Some(sp) = (match self.knob { Some(i) => p.knobs.get(i), None => p.slider.as_ref() }) else { return };
+        let k = ((x - p.rect.0 - sp.track_x) / sp.track_w).clamp(0.0, 1.0);
+        if p.kind == PanelKind::Media { self.media_drag(k); return; }
+        let v = (k * 100.0).round() as u8;
+        if let Some(i) = self.knob { self.mix_set(i, v); return; }
         if let Some(a) = &self.audio { a.set_volume(v); }
         self.vol = Some((v, false));
         let _ = self.update_sound_panel();
     }
 
+    fn panel_has(&self, x: f32, y: f32) -> bool { self.panel.as_ref().is_some_and(|p| { let (px, py, pw, ph) = p.rect; x >= px && x <= px + pw && y >= py && y <= py + ph }) }
     fn panel_hit(&self, x: f32, y: f32) -> Option<PanelHit> {
         let p = self.panel.as_ref().filter(|p| p.t.to == 1.0)?;
         let (lx, ly) = (x - p.rect.0, y - p.rect.1);
@@ -2339,22 +2617,35 @@ impl Dock {
         match hit {
             PanelHit::Icon(id) => { if let (Some(t), Some(icon)) = (&self.tray, self.tray_icons.iter().find(|i| i.id == id)) { t.click(icon, click); } }
             PanelHit::Output(id) => { if matches!(click, Click::Left) { self.send(&format!("audioout {id}")); self.close_panel(); } }
-            PanelHit::Slider => {}
+            PanelHit::Slider | PanelHit::Knob(_) => {}
+            PanelHit::Mute(Some(i)) => self.mix_mute(i),
+            PanelHit::Mute(None) => { if let Some(a) = &self.audio { a.toggle_mute(); } }
+            PanelHit::Media(cmd) => { if matches!(click, Click::Left) { self.media_send(cmd); } }
+            PanelHit::MediaApp(app) => { if matches!(click, Click::Left) { self.send(&format!("mediaapp {app}")); self.close_panel(); } }
             PanelHit::Pend(act) => { if matches!(click, Click::Left) { self.pend_click(act); } }
+            PanelHit::Shelf(h) => self.shelf_click(h, click),
+            PanelHit::Win(_) | PanelHit::WinClose(_) => { if matches!(click, Click::Left) { self.wins_click(hit); } }
         }
     }
 
     // ---------- file drops ----------
 
-    pub fn drop_over(&mut self, x: f32) -> bool {
-        let i = slot_at(&self.hit, x).filter(|&i| matches!(self.items[i].kind, Kind::App(_) | Kind::Trash));
+    /// Where a drop at (x, y) goes: the open shelf takes it anywhere on its panel.
+    fn drop_slot(&self, x: f32, y: f32) -> Option<usize> {
+        if self.panel_is(PanelKind::Shelf) && self.panel_has(x, y) { return self.items.iter().position(|it| it.kind == Kind::Shelf); }
+        slot_at(&self.hit, x).filter(|&i| matches!(self.items[i].kind, Kind::App(_) | Kind::Trash | Kind::Shelf))
+    }
+
+    pub fn drop_over(&mut self, x: f32, y: f32) -> bool {
+        let i = self.drop_slot(x, y);
         if i != self.lit {
             if let Some(it) = self.lit.and_then(|j| self.items.get(j)) { let _ = it.hover.SetOpacity(0.0); }
             if let Some(j) = i {
                 let it = &self.items[j];
                 let s = self.s;
-                let _ = solid(&self.c, &it.hover, Rgba(255, 255, 255, 0.14), 44.0 * s, 44.0 * s, 12.0 * s); // .app.drop
-                let _ = it.hover.SetOffset(v3(0.0, 0.0));
+                let d = if it.kind == Kind::Shelf { 34.0 } else { 44.0 };
+                let _ = solid(&self.c, &it.hover, Rgba(255, 255, 255, 0.14), d * s, d * s, 12.0 * s); // .app.drop
+                let _ = it.hover.SetOffset(v3(0.0, (44.0 - d) / 2.0 * s));
                 let _ = it.hover.SetOpacity(1.0);
                 self.items[j].sig.clear(); // its own hover tile is repainted after the drag
             }
@@ -2363,11 +2654,12 @@ impl Dock {
         i.is_some()
     }
 
-    pub fn drop_files(&mut self, x: f32, files: Vec<String>) {
-        let Some(i) = slot_at(&self.hit, x) else { return };
+    pub fn drop_files(&mut self, x: f32, y: f32, files: Vec<String>) {
+        let Some(i) = self.drop_slot(x, y) else { return };
         match self.items[i].kind.clone() {
-            Kind::Trash => { for f in files.iter().take(50) { self.send(&format!("trash {f}")); } }
-            Kind::App(key) => { if let Some(f) = files.first() { self.send(&format!("dropopen {key}\t{f}")); self.bounce(i); } }
+            Kind::Shelf => { self.shelf_add(files); self.bounce(i); }
+            Kind::Trash => self.send(&format!("trash {}", files.join("\t"))), // a tab never appears in a file name
+            Kind::App(key) => { self.send(&format!("dropopen {key}\t{}", files.join("\t"))); self.bounce(i); }
             _ => {}
         }
     }
@@ -2394,8 +2686,8 @@ impl Dock {
     }
 
     pub fn shutdown(&mut self) {
+        if !self.notes.is_empty() { self.notes_save(); }
         taskbar_clickthrough(false);
-        self.send("preview -");
         self.agent = None; // restores performance-mode settings
         if let Some((h, restore)) = self.zebar {
             unsafe {
@@ -2421,8 +2713,13 @@ impl Dock {
         crate::edge::refresh_monitors(); // also a display change (monitor plugged, unplugged, rearranged)
         self.s = s;
         self.svg_cache.clear();
-        for it in &mut self.items { it.sig.clear(); }
+        for it in &mut self.items {
+            it.sig.clear();
+            if let (Some(r), Ok(ch)) = (it.ring.take(), it.vis.Children()) { let _ = ch.Remove(&r.vis); } // made again at its new size
+        }
+        self.notes_redraw();
         self.x = Spring::new(X_SPRING, 0.2 * s);
+        self.menu_drop();
         let _ = self.relayout();
         self.refresh();
     }

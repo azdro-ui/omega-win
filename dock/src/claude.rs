@@ -131,19 +131,103 @@ fn running(owner: &str) -> Option<Option<HANDLE>> {
     }
 }
 
-/// `omega-dock.exe --claude-hook`: never prints (UserPromptSubmit's stdout would go into the prompt), always exits 0
+/// `omega-dock.exe --claude-hook`: always exits 0, and prints only a PermissionRequest's answer from the dock
+/// (UserPromptSubmit's stdout would go into the prompt)
 pub fn hook_main() -> i32 {
     let mut text = String::new();
     let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut text);
     let Ok(ev) = serde_json::from_str::<Value>(&text) else { return 0 };
     let id: String = ev.get("session_id").and_then(Value::as_str).unwrap_or("default").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect();
+    let mut who = String::new();
     if let Some((state, label, detail)) = describe(&ev) {
         let _ = std::fs::create_dir_all(dir());
         let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
-        let who = if state == "bye" { String::new() } else { owner() };
+        if state != "bye" { who = owner(); }
         let _ = std::fs::write(dir().join(format!("{id}.txt")), format!("{state}\t{}\t{}\t{who}", clean(&label), clean(&detail)));
     }
+    resolve_asks(&id, &ev);
+    if ev.get("hook_event_name").and_then(Value::as_str) == Some("PermissionRequest") { ask_wait(&id, &text, &who); }
     0
+}
+
+// ---------- Claude asking you, answered on the dock (2026-12-21) ----------
+// A PermissionRequest (a command to run, a file to edit, a question with options, a plan to approve) is written to
+// ask\<session>-<pid>.json; the dock shows it and writes the answer (the hook's whole stdout) to the same name with
+// .answer. In the desktop app the hook runs alongside Claude's own dialog and whichever answers first wins: an answer
+// given in Claude shows up as the session moving on (that tool ran, the turn ended, a new prompt), and the question
+// goes away with an empty answer (no output: Claude's own decision stands).
+
+pub fn ask_dir() -> PathBuf { dir().join("ask") }
+
+/// One question waiting for you: its file name (no extension) and the hook's event.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ask { pub name: String, pub ev: Value }
+
+/// The dock's answer (empty: none, Claude's dialog decides). Written whole, then renamed: the hook never reads half.
+pub fn ask_answer(name: &str, out: &str) {
+    let tmp = ask_dir().join(format!("{name}.tmp"));
+    if std::fs::write(&tmp, out).is_ok() { let _ = std::fs::rename(&tmp, ask_dir().join(format!("{name}.answer"))); }
+}
+
+/// The questions waiting, oldest first.
+pub fn asks() -> Vec<Ask> {
+    let mut v: Vec<(SystemTime, Ask)> = std::fs::read_dir(ask_dir()).into_iter().flatten().flatten().filter_map(|e| {
+        let name = e.file_name().to_string_lossy().strip_suffix(".json")?.to_owned();
+        if ask_dir().join(format!("{name}.answer")).exists() { return None; }
+        let ev = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
+        Some((e.metadata().and_then(|m| m.modified()).ok()?, Ask { name, ev }))
+    }).collect();
+    v.sort_by_key(|a| a.0);
+    v.into_iter().map(|a| a.1).collect()
+}
+
+/// This session moved on: its questions were answered in Claude (that tool ran) or are moot (the turn ended).
+fn resolve_asks(id: &str, ev: &Value) {
+    let e = ev.get("hook_event_name").and_then(Value::as_str).unwrap_or("");
+    let all = matches!(e, "Stop" | "StopFailure" | "Interrupt" | "UserPromptSubmit" | "SessionEnd");
+    let ran = matches!(e, "PostToolUse" | "PostToolUseFailure");
+    if !all && !ran { return; }
+    for a in asks().into_iter().filter(|a| a.name.rsplit_once('-').is_some_and(|(s, _)| s == id)) {
+        if all || (a.ev.get("tool_name") == ev.get("tool_name") && a.ev.get("tool_input") == ev.get("tool_input")) { ask_answer(&a.name, ""); }
+    }
+}
+
+/// Waits (up to just under the hook's 600 s) for the dock's answer and prints it; ends early if Claude is gone.
+fn ask_wait(id: &str, text: &str, who: &str) {
+    let name = format!("{id}-{}", std::process::id());
+    let (q, a) = (ask_dir().join(format!("{name}.json")), ask_dir().join(format!("{name}.answer")));
+    let _ = std::fs::create_dir_all(ask_dir());
+    if std::fs::write(&q, text).is_err() { return; }
+    let t0 = std::time::Instant::now();
+    let mut out = None;
+    while t0.elapsed() < Duration::from_secs(580) {
+        std::thread::sleep(Duration::from_millis(80));
+        if let Ok(t) = std::fs::read_to_string(&a) { out = Some(t); break; }
+        if t0.elapsed().as_millis() % 2000 < 80 && running(who).is_none() { break; }
+    }
+    let _ = std::fs::remove_file(&q);
+    let _ = std::fs::remove_file(&a);
+    if let Some(t) = out.filter(|t| !t.trim().is_empty()) { print!("{t}"); }
+}
+
+/// The hook's stdout for an answer: `pick` is "allow", "always" (allow + Claude's own "don't ask again" rule), "deny",
+/// or the chosen options of each question (AskUserQuestion: its input with the answers; a plan: approved as it is).
+pub fn decision(ev: &Value, pick: &str, answers: &[(String, String)]) -> String {
+    use serde_json::json;
+    let tool = ev.get("tool_name").and_then(Value::as_str).unwrap_or("");
+    let input = ev.get("tool_input").cloned().unwrap_or(json!({}));
+    let d = match pick {
+        "deny" => json!({ "behavior": "deny", "message": if tool == "ExitPlanMode" { "O usuário quer continuar planejando (respondeu pelo dock do Omega)." } else { "O usuário negou pelo dock do Omega." } }),
+        "always" => json!({ "behavior": "allow", "updatedPermissions": ev.get("permission_suggestions").cloned().unwrap_or(json!([])) }),
+        _ if tool == "AskUserQuestion" => {
+            let mut inp = input.clone();
+            inp["answers"] = Value::Object(answers.iter().map(|(q, a)| (q.clone(), Value::String(a.clone()))).collect());
+            json!({ "behavior": "allow", "updatedInput": inp })
+        }
+        _ if tool == "ExitPlanMode" => json!({ "behavior": "allow", "updatedInput": input }),
+        _ => json!({ "behavior": "allow" }),
+    };
+    json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": d } }).to_string()
 }
 
 /// what one session's file means `age` after it was written; None = it's over (delete it). Also: how long until that
@@ -198,11 +282,16 @@ pub fn watch() {
         use windows::Win32::Foundation::WAIT_OBJECT_0;
         use windows::Win32::Storage::FileSystem::*;
         let _ = std::fs::create_dir_all(dir());
-        let h = FindFirstChangeNotificationW(&HSTRING::from(dir().to_string_lossy().as_ref()), false, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
+        let _ = std::fs::create_dir_all(ask_dir());
+        // the subtree: the questions' folder too
+        let h = FindFirstChangeNotificationW(&HSTRING::from(dir().to_string_lossy().as_ref()), true, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
         let mut last: Option<Option<Status>> = None;
+        let mut last_asks: Option<Vec<Ask>> = None;
         loop {
             let (now, procs, wait) = scan();
             if last.as_ref() != Some(&now) { say(Msg::Claude(now.clone())); last = Some(now); }
+            let a = asks();
+            if last_asks.as_ref() != Some(&a) { say(Msg::ClaudeAsks(a.clone())); last_asks = Some(a); }
             match &h {
                 Ok(h) => {
                     let mut hs = vec![*h];

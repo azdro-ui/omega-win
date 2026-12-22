@@ -10,7 +10,7 @@ anéis de bateria, brilhos neon discretos, cantos contínuos, tipografia limpa �
 | Área | Como | Fonte |
 |---|---|---|
 | **Barra de tarefas** → dock flutuante em cápsula preta, bandeja em cápsula própria, indicadores menta, sem pesquisa/widgets | Windhawk · Windows 11 Taskbar Styler + Taskbar height (54 px) | `windhawk/omega-mods.json` |
-| **Pílula da bandeja** (substitui a bandeja nativa, escondida pelo styler): setinha "^" com os ícones dos apps em segundo plano (painel acima da pílula), rede, volume (role para ajustar), relógio e até 3 anéis de bateria; fica escondida e sobe com curva bezier quando o cursor entra na área quente (elipse no canto inferior direito); Rede/volume abrem as Configurações Rápidas (Win+A), o relógio abre Notificações (Win+N) | Zebar widget `tray` (provedores `systray`, `network`, `audio`) + agente `omega-battery.exe` (área quente, teclas) | `zebar/omega/tray.*`, `battery/` |
+| **Pílula da bandeja** (substitui a bandeja nativa, escondida pelo styler): setinha "^" com os ícones dos apps em segundo plano (painel acima da pílula), rede, volume (role para ajustar; o painel traz o volume de cada app e o microfone: `mix_ui.rs`), relógio e até 3 anéis de bateria; fica escondida e sobe com curva bezier quando o cursor entra na área quente (elipse no canto inferior direito); Rede/volume abrem as Configurações Rápidas (Win+A), o relógio abre Notificações (Win+N) | Zebar widget `tray` (provedores `systray`, `network`, `audio`) + agente `omega-battery.exe` (área quente, teclas) | `zebar/omega/tray.*`, `battery/` |
 | **Modo desempenho** (jogo em tela cheia, jogo de Steam/Epic/Riot/Xbox/GOG/Ubisoft/EA aberto, ou Premiere, Photoshop, Illustrator, After Effects, Media Encoder, Lightroom, InDesign, DaVinci, Blender…): widgets sem shader/equalizador/transições, agente sem leitura de capa e baterias, Windows sem transparência, sem animações de janela, de conteúdo e de menus; volta ao normal 8 s depois de fechar. Valores originais salvos em `%LOCALAPPDATA%\Omega\perf-restore.txt` (restaurados mesmo se o agente morrer) | agente `omega-battery.exe` (`HeavyApps`, `GameDirs`) | `battery/OmegaBattery.cs` |
 | **Dock**: fundo desfocado (WindhawkBlur, tinta preta 58%; sólido quando a transparência está desligada), ícones crescem sob o cursor com curva suave (estilo macOS), sem a caixinha de hover; partes vazias da barra deixam o clique passar | Windhawk · Taskbar Styler (`DockBackground`, `clickThroughTaskbar`) + Taskbar Dock Animation Plus | `windhawk/omega-mods.json` |
 | **Animações estilo iOS**: no Explorer o conteúdo desliza ao navegar (voltar pela esquerda, avançar pela direita, itens surgem escalonados, abas de Propriedades animadas); menus de contexto abrem com fade + slide na curva da Apple; widgets usam a curva de folha do iOS e uma mola com um único quique. Tudo pausa no modo desempenho (o agente desliga as opções de animação de conteúdo e de menus do Windows, que esses mods respeitam) | Windhawk · File Explorer WinUI-Like Content Animation + Nilesoft Shell Animator (patch local 1.0-omega1: respeita a animação de menus) | `windhawk/omega-mods.json`, `zebar/omega/tokens.css` |
@@ -39,8 +39,30 @@ anéis de bateria, brilhos neon discretos, cantos contínuos, tipografia limpa �
 - **Esconder inteligente**: uma janela comum que encosta na faixa do dock o esconde (como no macOS); a borda de baixo o traz.
 - **Pendências** (`dock/src/pendencias.rs`, `pend_ui.rs`, 12/12/2026): um ponto no canto do ícone, azul enquanto um navegador baixa algo (arquivos `.crdownload`/`.part` na pasta Downloads) e âmbar quando o app tem notificações na Central de Ações (do `wpndatabase.db`, o mesmo dos contadores) ou pediu atenção. Ao passar o mouse, o próprio dock se estica para cima (como no Iniciar, mas baixo) com os itens lado a lado sobre o ícone: o download com tamanho e velocidade (clique: mostra na pasta), a notificação com título e texto (clique: abre o app). As prévias das janelas ficam acima dela. Desliga em Ajustes → Dock → "Pendências dos apps".
 - **Cliques**: Shift+clique = nova janela, Ctrl+Shift+clique = como administrador, roda do mouse sobre um ícone alterna entre
-  as janelas do app, clique na capa da música traz o app que está tocando.
-- **Lixeira** no dock: clique abre, botão direito esvazia (o Windows confirma), arquivo solto nela vai para a Lixeira.
+  as janelas do app, clique na capa da música abre o painel de mídia (`dock/src/media_ui.rs`, 22/12/2026):
+  tempo para arrastar, anterior, tocar, próxima e, com mais de um app tocando, qual deles o dock segue; clique no título traz o app.
+- **Lixeira** no dock: clique abre, botão direito esvazia (o Windows confirma), arquivos soltos nela vão para a Lixeira.
+- **Iniciar que responde** (22/12, `answers.rs`): a busca do painel também faz contas (`1.500 x 3 + 10%`, `10% de 250`; Enter copia),
+  acha arquivos e pastas pelo nome e roda comandos (`> ipconfig`: a resposta sai no painel, Esc para). Programa com janela abre
+  normal. Os nomes ficam em `~/.omega/files.txt`, porque o índice do Windows só cobre `C:\Users`: discos fixos, sem pastas ocultas, de
+  sistema, de programas, de jogos e de cache, até 500 mil arquivos. A lista é refeita com prioridade mínima quando você pesquisa e ela
+  tem mais de 10 min; Downloads, Área de Trabalho e Documentos são olhados na hora. Não busca dentro dos arquivos.
+- **Notas na tela**, refeitas (22/12; `dock/src/notes.rs` a janela, `note_text.rs` as regras do texto, com testes). Vidro na cor da nota,
+  primeira linha como título, contorno aceso ao escrever. Botões do topo só sob o mouse ou escrevendo: paleta de 7 cores, estilos quando
+  há texto selecionado, "mais" (atrás/na frente das janelas, duplicar, copiar, tirar os feitos, recolher). O rodapé diz o que o botão faz
+  ou quanto da lista está feito. `[] ` vira tarefa, `- ` marcador, `1. ` numera; Tab recua; Alt+↑/↓ move a linha; Ctrl+B/I/U/M;
+  Ctrl+Z/Y; Ctrl+roda muda o tamanho; endereços abrem com um clique. Movida, encosta nas bordas da tela e nas outras (não com Shift);
+  redimensiona por qualquer borda; dois cliques no topo recolhem. Apagar deixa "Desfazer" por 6 s e guarda a nota 30 dias
+  (`trash` no `~/.omega/notes.json`, até 30). Botão direito no ícone: lista, arrumar, recuperar; botão do meio: nota nova. A busca do
+  Iniciar também acha notas. Probe: 13 = o botão, 99 = o menu; o estado lista cada nota com seus botões.
+- **Prateleira** no dock (22/12): arquivos e pastas soltos nela esperam ali, mesmo depois de reiniciar. Clique abre o painel:
+  arrastar o topo leva todos, arrastar um leva só ele; compactar em .zip, converter imagens em JPG ou PNG, reduzir para 1920 px,
+  copiar, enviar (janela de compartilhar do Windows) e limpar. Guarda só os caminhos (`~/.omega/shelf.json`): o original nunca é
+  movido nem alterado, e arquivo novo nunca toma o nome de um que existe. `shelf.rs` (arquivos) e `shelf_ui.rs` (painel); o zip usa
+  a biblioteca `zip`, porque o `tar.exe` do Windows trava com certos nomes. Imagem CMYK é recusada. Juntar PDF não existe.
+- **Soltar arquivos num app** (`drop_open` em `dock/src/agent_win.rs`, 22/12/2026): todos abrem juntos naquele app. App comum recebe
+  a lista na linha de comando (dividida se passar do limite do Windows, ~32 mil caracteres); app da Loja, pelo "Abrir com" do
+  Windows. O que o app da Loja não aceita, e o que cai no Explorador, abre no app padrão de cada arquivo, até 15 por vez.
 - **Avisos** como notificações do Windows (AUMID `OmegaWin.Dock`): bateria baixa de fone/mouse e os avisos `warn`/`error` da
   RAM e da GPU; o mesmo aviso no máximo a cada 10 min.
 - **Por eventos**: o agente não varre mais as janelas em intervalo fixo; ganchos de WinEvent (fora de processo) o acordam
@@ -55,14 +77,18 @@ de cima incha sob o cursor numa gaussiana que some nas pontas; ícones crescem e
 `spring.js` portadas para Rust (preservam a velocidade; passo por quadro do monitor só enquanto algo se move). **O agente roda
 dentro do dock desde 07/12/2026** (`dock/src/agent.rs`, `agent_win.rs`, `agent_sys.rs`, portados do C# com os mesmos comandos;
 o `omega-battery.exe` não é mais iniciado): apps fixados e abertos com ícones, indicadores, clique (Shift = nova janela,
-Ctrl+Shift = admin, cliques repetidos alternam janelas), menu do botão direito, esconder sobre janela maximizada/tela cheia/jogo
+Ctrl+Shift = admin, cliques repetidos alternam janelas), menu do botão direito (no vidro do próprio dock: `menu_ui.rs`), esconder sobre janela maximizada/tela cheia/jogo
 e revelar pela borda. Também traz tudo o que o `tray.html` tinha: Iniciar, prévias das janelas com X para fechar, jump lists,
 arrastar para reordenar, soltar arquivos, Lixeira, mídia tocando, ícones da bandeja dos apps de fundo (o `systray-util` do Zebar,
 em `dock/src/systray/`), rede, som (painel com as saídas), brilho, unidades, Ferramenta de Captura, relógio (notificações), anéis
 de bateria dos periféricos e mostrar a área de trabalho. **Badges** (07/12/2026, `dock/src/badges.rs`): contador vermelho no
 canto do ícone (ou um ponto, para "mensagem nova") vindo das notificações de badge do Windows, que apps da Store usam (WhatsApp,
 Teams, Outlook, Xbox). O dock lê o banco de notificações do usuário só para leitura, pelo SQLite do próprio Windows, ao mudar.
-Ícones sobrepostos de apps desktop (Discord, Telegram desktop) não aparecem: só a barra do Explorer os recebe. O motor de RAM nunca comprime o `omega-dock` (lista `NeverTrim`).
+**Progresso e ícones sobrepostos** (22/12/2026, `dock/src/taskband.rs`, `ring.rs`): o que os apps mandam ao botão deles na barra
+(`ITaskbarList3`) vira um anel em volta do ícone (azul, âmbar em pausa, vermelho com erro, girando sem porcentagem) e o ícone
+sobreposto deles (Discord, Telegram desktop) no lugar do contador. O Windows entrega isso à janela da propriedade `TaskbandHWND`
+da primeira `Shell_TrayWnd`, que com o dock aberto é a dele; tudo é repassado ao Explorer, e com o dock fechado volta sozinho para
+ele. Mensagens não documentadas (conferidas no build 26300). O motor de RAM nunca comprime o `omega-dock` (lista `NeverTrim`).
 `dock\build.ps1` compila e testa; `dock\install.ps1` troca o Zebar pelo dock nativo (sem UAC); `dock\install.ps1 -Uninstall` volta.
 
 **Animações (07/12/2026)**: pixel art quadro a quadro, a 12 quadros por segundo e só enquanto aparecem (`dock/src/pixel.rs`,
@@ -127,7 +153,7 @@ Mouse e revelar (07/12/2026):
   Itens novos entram logo depois do item que vinha antes deles no padrão, e separadores sobrando nas pontas ou em dupla somem
   sozinhos. Mover apps fixados também muda a ordem dos fixados do Windows. Para voltar ao padrão: clique direito no Iniciar →
   "Restaurar a ordem da barra". O padrão (o que uma instalação nova mostra) é o arranjo de 08/12/2026: Iniciar, apps |
-  (mídia |) Claude, baterias, ícones ocultos, rede, som, brilho, unidades, captura, relógio, Lixeira, área de trabalho.
+  (mídia |) Claude, baterias, ícones ocultos, rede, som, brilho, unidades, captura, relógio, Prateleira, Lixeira, área de trabalho.
 - O mouse só conta dentro da pílula e dos ícones ampliados logo acima dela. A parte transparente da janela não reage nem
   segura cliques.
 
@@ -142,7 +168,7 @@ mostram só Dock e Baterias, com uma nota de como ter o resto.
 Ações sem volta (esvaziar a Lixeira, reiniciar, desligar, sair, restaurar padrões, desinstalar) pedem para segurar um botão numa
 cápsula que sai do dock (`dock/src/alerta.rs`), no lugar das caixas do Windows.
 - **Dock**:
-  - Cada item da pílula liga e desliga: Lixeira, música, ícones ocultos, rede, som, brilho, unidades, Captura, relógio, baterias,
+  - Cada item da pílula liga e desliga: Prateleira, Lixeira, música, ícones ocultos, rede, som, brilho, unidades, Captura, relógio, baterias,
     Claude e área de trabalho.
   - Comportamento: ampliação dos ícones, esconder sobre janelas maximizadas, largura da borda que revela, prévias e o tempo até
     elas, contadores de notificação, Win+1..9.
@@ -151,7 +177,7 @@ cápsula que sai do dock (`dock/src/alerta.rs`), no lugar das caixas do Windows.
 - **Memória**:
   - **Apps protegidos**, que nunca são comprimidos, congelados, limitados nem contidos. Escolhe-se entre os apps abertos ou pelo
     nome; os que o Omega já protege aparecem bloqueados.
-  - As políticas P1 a P7, e os ajustes de tempo ocioso (P1, P6) e do teto da P7.
+  - As políticas P1 a P7 (a P8 fica em Jogos e desempenho), e os ajustes de tempo ocioso (P1, P6) e do teto da P7.
 - **Modo Console**:
   - Ligar e desligar, e o tempo de espera antes de congelar.
   - A lista do que pode ser congelado: tirar itens do padrão e adicionar outros.
@@ -234,7 +260,7 @@ Avisos vão para `events.jsonl` (`{"type":"ram",…}`), como os da GPU.
 **Perito de travadas** (`ram/engine/Perito.cs`, desde 30/11/2026): com um jogo em foco, o PresentMon (sem admin, o usuário está em
 *Performance Log Users*) transmite cada quadro e o engine amostra o sistema 10x/s (leituras de disco por falta de página, MB/s,
 DPC/interrupção) e ~3x/s a CPU e as faltas de página **por processo** via `NtQuerySystemInformation` (nenhum processo é aberto:
-jogo e anti-cheat intocados). Travada = quadro > 2,5× a mediana e +20 ms; o veredito é o que disparou no mesmo instante
+jogo e anti-cheat intocados). Só contam quadros com o jogo na frente, a partir de 2 s depois de ele voltar (desde 22/12/2026; antes, até 1 min fora de foco entrava na conta, e o limite de ~30 FPS do Valorant em segundo plano virava travada). Travada = quadro > 2,5× a mediana e +20 ms; o veredito é o que disparou no mesmo instante
 (disco, driver, outro processo) ou, sem culpado externo, o próprio quadro (CPU ocupada = shader/carregamento; GPU = cena pesada).
 Intervalo regular entre travadas vira "periódica a cada X s". Ao fim da sessão: resumo em `events.jsonl`, `stutter-<jogo>-<hora>.txt` e
 `stutters.log`. `omega-ram.exe --perito <frames.csv>` analisa capturas gravadas. Validação nas 5 capturas do The Last of Us:
@@ -272,6 +298,13 @@ puxa de volta > 70% fica de fora por 2 h. Só age com menos de 35% da RAM dispon
 num retrato do sistema por PID (sem abrir nenhum; offsets verificados pelo autoteste). A cada 10 min o log registra disponível médio,
 GB mantidos fora da RAM e MB/min de volta — os números do A/B (`--policy p6 off|on`).
 
+**P8 o disco do jogo primeiro** (`ram/core/src/p8.rs`, 22/12/2026, ligada por padrão): com um jogo na frente, os apps de fundo leem e
+gravam em prioridade de disco baixa (`ProcessIoPriority`), e o Windows atende o jogo antes. Medido neste PC, leitura de 64 KB com outro
+programa lendo sem parar (mediana): SSD SATA 9,2 → 0,4 ms (sozinho 0,3), NVMe 1,7 → 0,3 ms. Ficam de fora o jogo, os protegidos,
+anti-cheat, gravadores (OBS…), GameInput/Xbox, o que mora em `\windows\` e o próprio Omega; serviços e programas elevados não podem ser
+abertos sem admin. Volta ao normal pelo gancho de foco da P5 na hora do Alt+Tab. Diário `io.txt`, desfeito no próximo início do motor
+e por `--thaw`. Falta medir numa partida real (compare no `ab-report.ps1`: `P3` × `P3 P8`).
+
 **P7 teto de memória** (`ram/core/src/p7.rs`, experimento de 04/12/2026, **desligada por padrão**: `omega-ram.exe --policy p7 on`):
 com ela ligada, a P6 põe um teto rígido no conjunto de trabalho do app ocioso (30% da memória privada, mínimo 64 MB) em vez de
 esvaziá-lo; o próprio envelhecimento do kernel escolhe o que sai (o mais antigo primeiro), então o que o app usa de verdade fica.
@@ -297,8 +330,8 @@ tipo `disco:<letras>` no relatório e no `ab-report`.
 **Benchmark em toda sessão de jogo** (desde 04/12/2026): o perito guarda os tempos de quadro e grava no relatório da sessão o
 **FPS médio, 1% low e 0,1% low** (FPS no percentil 99 e 99,9 do tempo de quadro) e **quais políticas estavam ligadas**.
 `ram\ab-report.ps1 [-Game nome]` agrupa as sessões por jogo e por conjunto de políticas (travadas/h, FPS e lows ponderados pelos
-minutos, causa mais comum): ligar/desligar uma política entre partidas é o experimento. Base antes do registro: Rocket League
-135 travadas/h (8 sessões), Valorant 221/h (16). Validado contra o C# em 8 gravações reais do PresentMon: mesmos quadros, mediana e
+minutos, causa mais comum): ligar/desligar uma política entre partidas é o experimento. As sessões do medidor antigo (até 22/12/2026)
+ficam fora do relatório: os números delas estão inflados. Validado contra o C# em 8 gravações reais do PresentMon: mesmos quadros, mediana e
 travadas (o porte esquecia o BOM das gravações e lia 0 quadros; achado e corrigido nessa comparação, com teste).
 
 **Cérebro único** (`ram/engine/Brain.cs`, `%USERPROFILE%\.omega\brain.json`): memória por jogo e ciclo fechado entre diagnóstico

@@ -18,7 +18,7 @@ pub const SCHEMA: &[(&str, T)] = &[
     ("/dock/show_trash", T::Bool(true)), ("/dock/show_media", T::Bool(true)), ("/dock/show_tray", T::Bool(true)),
     ("/dock/show_net", T::Bool(true)), ("/dock/show_volume", T::Bool(true)), ("/dock/show_brightness", T::Bool(true)),
     ("/dock/show_drives", T::Bool(true)), ("/dock/show_capture", T::Bool(true)), ("/dock/show_clock", T::Bool(true)),
-    ("/dock/show_batteries", T::Bool(true)), ("/dock/show_claude", T::Bool(true)), ("/dock/show_desktop", T::Bool(true)),
+    ("/dock/show_batteries", T::Bool(true)), ("/dock/show_claude", T::Bool(true)), ("/dock/show_desktop", T::Bool(true)), ("/dock/show_notes", T::Bool(false)), ("/dock/show_shelf", T::Bool(true)),
     ("/dock/badges", T::Bool(true)),
     // dock: behaviour
     ("/dock/magnify", T::Int(26, 0, 60)), ("/dock/autohide", T::Bool(true)), ("/dock/hot_zone", T::Int(560, 100, 1600)),

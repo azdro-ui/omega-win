@@ -26,8 +26,8 @@ Cada parte é opcional, roda em segundo plano sem janela e tem um caminho de vol
 
 | Componente | O que faz | Admin |
 |---|---|:-:|
-| **Dock** | Uma pílula no lugar da barra de tarefas, com desfoque real, ícones que crescem sob o cursor e física de mola. Apps, música tocando, rede, som, brilho, unidades, relógio, Lixeira e anéis de bateria dos seus fones e mouses. Arraste qualquer item para mudar de lugar. | não |
-| **Motor de memória** | Comprime a memória dos apps parados e libera RAM para o que você está usando, com sete políticas independentes (P1 a P7). Traz o painel ao vivo e guarda os Ajustes do dock. | não |
+| **Dock** | Uma pílula no lugar da barra de tarefas, com desfoque real, ícones que crescem sob o cursor e física de mola. Apps, música tocando, rede, som, brilho, unidades, relógio, prateleira de arquivos, Lixeira e anéis de bateria dos seus fones e mouses. Arraste qualquer item para mudar de lugar. | não |
+| **Motor de memória** | Comprime a memória dos apps parados e libera RAM para o que você está usando, com oito políticas independentes (P1 a P8). Traz o painel ao vivo e guarda os Ajustes do dock. | não |
 | **Claude no dock** | O mascote do Claude Code encena no dock o que o Claude está fazendo: lendo, editando, executando, pensando, esperando por você. | não |
 | **Camada da placa de vídeo** | Acompanha a GPU NVIDIA nos jogos e aplica ajustes no driver por interfaces oficiais, com backup e reversão. | sim |
 | **Modo Console** | Com um jogo na frente, congela os apps de fundo escolhidos e pausa serviços que causam travadas. Tudo volta ao sair do jogo. | sim |

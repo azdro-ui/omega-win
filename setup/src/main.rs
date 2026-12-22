@@ -552,7 +552,11 @@ fn uninstall(tools: bool, purge: bool) {
 }
 
 // ---------------------------------------------------------------- Claude Code hooks
-const HOOK_EVENTS: [&str; 6] = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "SessionEnd"];
+// PermissionRequest: Claude asking you, answered on the dock (dock/src/claude_ask.rs); its hook waits for that answer
+// StopFailure, Interrupt, PostToolUseFailure: the turn or tool ended without Stop / PostToolUse; without them a question or
+// "Pensando…" stays on the dock. An event an older Claude Code doesn't know is skipped by it, the rest of the file holds.
+const HOOK_EVENTS: [&str; 14] = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Notification", "PermissionRequest", "Stop",
+    "StopFailure", "Interrupt", "SessionStart", "SessionEnd", "PreCompact", "PostCompact", "SubagentStart"];
 fn claude_settings() -> PathBuf { home().join(r".claude\settings.json") }
 /// the dock's status hooks in ~/.claude/settings.json, pointing at the installed dock; older Omega hooks are replaced,
 /// everything else in the file is kept (a copy of the file before goes to settings.json.omega-bak)
@@ -579,8 +583,9 @@ fn with_hooks(v: &mut Value, exe: &str) {
         let list = hooks.as_object_mut().map(|o| o.entry(ev).or_insert_with(|| json!([])));
         let Some(Value::Array(list)) = list else { continue };
         list.retain(|e| !e.to_string().contains("omega-dock")); // an older Omega hook (another path)
-        let mut entry = json!({ "hooks": [{ "type": "command", "command": exe, "args": ["--claude-hook"], "timeout": 5 }] });
-        if ev.ends_with("ToolUse") { entry["matcher"] = json!("*"); }
+        let timeout = if ev == "PermissionRequest" { 600 } else { 5 };
+        let mut entry = json!({ "hooks": [{ "type": "command", "command": exe, "args": ["--claude-hook"], "timeout": timeout }] });
+        if ev.ends_with("ToolUse") || ev == "PermissionRequest" { entry["matcher"] = json!("*"); }
         list.push(entry);
     }
 }
@@ -604,7 +609,9 @@ mod tests {
         assert_eq!(stop.len(), 2, "the other hook stays, the old Omega one is replaced, no duplicates");
         assert!(stop.iter().any(|e| e.to_string().contains("C:/u/.omega")));
         assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "*");
-        assert_eq!(v["hooks"].as_object().unwrap().len(), 6);
+        assert_eq!(v["hooks"].as_object().unwrap().len(), HOOK_EVENTS.len());
+        for ev in ["StopFailure", "Interrupt", "PostToolUseFailure"] { assert!(v["hooks"][ev][0].to_string().contains("--claude-hook"), "{ev} clears a question left on the dock"); }
+        assert_eq!(v["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"], 600, "it waits for the dock's answer");
         without_hooks(&mut v);
         assert_eq!(v["model"], "x");
         assert_eq!(v["hooks"], json!({ "Stop": [{ "hooks": [{ "type": "command", "command": "other" }] }] }), "only the user's own hook is left");

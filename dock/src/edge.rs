@@ -72,24 +72,33 @@ fn in_area(x: i32, y: i32) -> bool {
     r > l && x >= l && x < r && y >= t && y < b
 }
 /// the cursor is at (x, y): hot on the edge itself, still hot just above it once hot
-fn update(x: i32, y: i32) {
-    let Ok(mons) = MONS.lock() else { return };
+/// true when the edge just became hot
+fn update(x: i32, y: i32) -> bool {
+    let Ok(mons) = MONS.lock() else { return false };
     let at = hot_at(x, y, &mons);
     if let Some(m) = at { HOT_MON.store(m, Ordering::Relaxed); }
     let hot = at.is_some() || (HOT.load(Ordering::Relaxed) && still_hot(x, y, &mons));
     drop(mons);
-    if HOT.swap(hot, Ordering::Relaxed) != hot { notify(hot); }
+    let was = HOT.swap(hot, Ordering::Relaxed);
+    if was != hot { notify(hot); }
+    let rose = !was && hot;
     let near = in_area(x, y);
     if NEAR.swap(near, Ordering::Relaxed) != near { say(Msg::Near(near)); }
+    rose
 }
 /// mouse moves the hook saw since the last tick (0 while the cursor moved = the hook is gone)
 static SEEN: AtomicU32 = AtomicU32::new(0);
+/// how the edge was reached: by the hook, by the tick (the hook missed it), and how often the hook was re-armed
+static BY_HOOK: AtomicU32 = AtomicU32::new(0);
+static BY_TICK: AtomicU32 = AtomicU32::new(0);
+static REARMED: AtomicU32 = AtomicU32::new(0);
+pub fn stats() -> String { format!("hook {} tick {} rearmed {}", BY_HOOK.load(Ordering::Relaxed), BY_TICK.load(Ordering::Relaxed), REARMED.load(Ordering::Relaxed)) }
 // kept minimal: Windows waits on this for every mouse move system-wide
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code >= 0 && w.0 as u32 == WM_MOUSEMOVE {
         let p = unsafe { &*(l.0 as *const MSLLHOOKSTRUCT) }.pt;
         SEEN.fetch_add(1, Ordering::Relaxed);
-        update(p.x, p.y);
+        if update(p.x, p.y) { BY_HOOK.fetch_add(1, Ordering::Relaxed); }
     }
     unsafe { CallNextHookEx(None, code, w, l) }
 }
@@ -114,7 +123,8 @@ pub fn start(tx: Sender<Msg>, wake: fn()) {
             match m.message {
                 WM_ON if hk.is_none() => {
                     hk = arm();
-                    if tick == 0 { tick = SetTimer(None, 0, 1000, None); }
+                    // a quarter second: a hook Windows dropped under load costs at most this much (it was 1 s)
+                    if tick == 0 { tick = SetTimer(None, 0, 250, None); }
                 }
                 WM_OFF => {
                     if let Some(h) = hk.take() { let _ = UnhookWindowsHookEx(h); }
@@ -131,10 +141,11 @@ pub fn start(tx: Sender<Msg>, wake: fn()) {
                         // (a cursor moved by a program, not the mouse, also lands here: re-arming costs nothing)
                         if let Some(h) = hk.take() { let _ = UnhookWindowsHookEx(h); }
                         hk = arm();
+                        REARMED.fetch_add(1, Ordering::Relaxed);
                         crate::log("edge: the mouse hook saw nothing while the cursor moved: re-armed");
                     }
                     last = p;
-                    update(p.x, p.y);
+                    if update(p.x, p.y) { BY_TICK.fetch_add(1, Ordering::Relaxed); }
                 }
                 _ => {}
             }

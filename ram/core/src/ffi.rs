@@ -59,6 +59,8 @@ unsafe extern "system" {
     pub fn NtQuerySystemInformation(cls: i32, buf: *mut c_void, len: u32, ret: *mut u32) -> i32;
     pub fn NtSuspendProcess(h: HANDLE) -> i32;
     pub fn NtResumeProcess(h: HANDLE) -> i32;
+    pub fn NtSetInformationProcess(h: HANDLE, cls: i32, info: *const c_void, len: u32) -> i32;
+    pub fn NtQueryInformationProcess(h: HANDLE, cls: i32, info: *mut c_void, len: u32, ret: *mut u32) -> i32;
 }
 // pdh.dll is loaded at run time: the self-contained GNU toolchain ships no libpdh.a (and raw-dylib needs dlltool)
 #[link(name = "kernel32")]

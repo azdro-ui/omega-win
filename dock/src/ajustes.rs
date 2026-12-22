@@ -171,11 +171,11 @@ const PROFILES: [(&str, &str, Option<&str>, &str); 3] = [
 fn profile_values(i: usize) -> (Value, Value, Value) {
     match i {
         0 => (json!({"/games/perf_mode": true, "/games/perf_animations": true, "/games/perf_transparency": true, "/ram/console_delay_s": 5, "/ram/p1_idle_min": 5, "/ram/p6_idle_min": 5, "/turbo/enabled": true}),
-              json!({"p1": true, "p2": true, "p4": true, "p5": true, "p6": true}), json!({"gamebar-presence": true})),
+              json!({"p1": true, "p2": true, "p4": true, "p5": true, "p6": true, "p8": true}), json!({"gamebar-presence": true})),
         1 => (json!({"/games/perf_mode": true, "/games/perf_animations": true, "/games/perf_transparency": true, "/ram/console_delay_s": 10, "/ram/p1_idle_min": 15, "/ram/p6_idle_min": 10, "/turbo/enabled": true}),
-              json!({"p1": true, "p2": true, "p4": true, "p5": true, "p6": true}), json!({"gamebar-presence": true})),
+              json!({"p1": true, "p2": true, "p4": true, "p5": true, "p6": true, "p8": true}), json!({"gamebar-presence": true})),
         _ => (json!({"/games/perf_mode": false, "/ram/console_delay_s": 10, "/ram/p1_idle_min": 15, "/ram/p6_idle_min": 10, "/turbo/enabled": false}),
-              json!({"p1": false, "p2": false, "p4": false, "p5": false, "p6": false}), json!({"gamebar-presence": false})),
+              json!({"p1": false, "p2": false, "p4": false, "p5": false, "p6": false, "p8": false}), json!({"gamebar-presence": false})),
     }
 }
 
@@ -397,13 +397,14 @@ impl Ajustes {
             Sec::Dock => {
                 let slots = [("/dock/show_trash", "Lixeira"), ("/dock/show_media", "Música tocando"), ("/dock/show_tray", "Ícones ocultos (^)"), ("/dock/show_net", "Rede"),
                     ("/dock/show_volume", "Som"), ("/dock/show_brightness", "Brilho"), ("/dock/show_drives", "Pen drives e discos"), ("/dock/show_capture", "Ferramenta de Captura"),
-                    ("/dock/show_clock", "Relógio"), ("/dock/show_batteries", "Baterias"), ("/dock/show_claude", "Claude trabalhando"), ("/dock/show_desktop", "Mostrar área de trabalho")];
+                    ("/dock/show_clock", "Relógio"), ("/dock/show_batteries", "Baterias"), ("/dock/show_claude", "Claude trabalhando"), ("/dock/show_desktop", "Mostrar área de trabalho"),
+                    ("/dock/show_shelf", "Prateleira de arquivos"), ("/dock/show_notes", "Notas na tela")];
                 let mut beh = vec![sl("/dock/magnify", "Ícones crescem sob o mouse", Some("0% deixa os ícones sempre do mesmo tamanho."), "%", 1),
                     t("/dock/autohide", "Sair da frente de janelas maximizadas", Some("O dock se esconde e volta quando você encosta o mouse no pé da tela. Em jogos e vídeos em tela cheia ele sempre se esconde."))];
                 if adv { beh.push(sl("/dock/hot_zone", "Largura da área que traz o dock de volta", Some("Medida do centro da tela para cada lado, no pé da tela."), "px", 10)); }
                 beh.push(t("/dock/previews", "Miniaturas das janelas", Some("Pare o mouse sobre um programa aberto para ver as janelas dele, com um X para fechar.")));
                 if adv { beh.push(sl("/dock/preview_ms", "Tempo até a miniatura aparecer", None, "ms", 50)); }
-                beh.push(t("/dock/badges", "Número de mensagens não lidas", Some("Aparece sobre o ícone do WhatsApp, Teams, Outlook…")));
+                beh.push(t("/dock/badges", "Número de mensagens não lidas", Some("Aparece sobre o ícone do WhatsApp, Discord, Teams, Outlook…")));
                 beh.push(t("/dock/win_start", "Tecla Windows abre o menu do Omega", Some("Win sozinha abre o nosso Iniciar; Win+E, Win+D e as outras combinações continuam do Windows")));
                 beh.push(t("/dock/pendencias", "Pendências dos apps", Some("Um ponto azul enquanto algo baixa, âmbar quando uma notificação espera você; passe o mouse para ver a lista")));
                 beh.push(t("/dock/win_numbers", "Atalho Win + 1 a 9", Some("Abre o programa na posição correspondente do dock. Fica desligado durante jogos.")));
@@ -478,7 +479,8 @@ impl Ajustes {
                 ("Jogos e desempenho", "O Omega percebe sozinho quando um jogo abre e deixa o Windows mais leve enquanto você joga.".into(), vec![
                     g(Some("Reconhecer jogos"), rec),
                     g(Some("Omega Turbo"), turbo),
-                    g(Some("Enquanto você joga"), vec![t("/games/perf_mode", "Deixar o Windows mais leve durante o jogo", Some("Desliga efeitos visuais do Windows enquanto o jogo está aberto; tudo volta ao sair.")),
+                    g(Some("Enquanto você joga"), vec![Spec::Policy { p: "p8", title: "O disco atende o jogo primeiro", hint: "Navegador, launchers e downloads esperam a vez deles no disco enquanto o jogo carrega dados. Volta ao normal na hora em que você sai do jogo." },
+                        t("/games/perf_mode", "Deixar o Windows mais leve durante o jogo", Some("Desliga efeitos visuais do Windows enquanto o jogo está aberto; tudo volta ao sair.")),
                         t("/games/perf_animations", "Desligar as animações das janelas e menus", None)]),
                     g(Some("Placa de vídeo (NVIDIA)"), vec![Spec::Gpu { r: "gamebar-presence", title: "Fechar um processo da Xbox que causa travadas", hint: "Medido no The Last of Us: 8% mais FPS e 35% menos travadas. Volta sozinho depois do jogo." },
                         Spec::Gpu { r: "vrr-sync", title: "Imagem sem rasgos em monitores G-Sync / FreeSync", hint: "Se o seu monitor suporta, ajusta a placa de vídeo para a imagem não rasgar nem atrasar. Dá para desfazer a qualquer momento." }]),

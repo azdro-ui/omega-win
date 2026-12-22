@@ -13,6 +13,7 @@ mod agent;
 mod agent_sys;
 mod agent_win;
 mod anim;
+mod answers;
 mod claude;
 mod clawd;
 mod omega;
@@ -30,8 +31,10 @@ mod icons;
 mod media;
 mod net;
 mod shape;
+mod shelf;
 mod spring;
 mod systray;
+mod taskband;
 mod tray;
 
 use dock::*;
@@ -41,7 +44,7 @@ use windows::{
     Win32::Foundation::*,
     Win32::Graphics::Dwm::*,
     Win32::Graphics::Gdi::ScreenToClient,
-    Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW},
+    Win32::System::LibraryLoader::GetModuleHandleW,
     Win32::System::Ole::{OleInitialize, RegisterDragDrop, RevokeDragDrop},
     Win32::UI::HiDpi::*,
     Win32::UI::WindowsAndMessaging::*,
@@ -57,6 +60,17 @@ pub fn post(msg: u32) {
 }
 
 /// Diagnostics to %USERPROFILE%\.omega\dock.log, only when OMEGA_DOCK_LOG is set.
+/// Hands the heaps' free pages back to Windows (HeapOptimizeResources: decommits what was freed, drops the heap's
+/// caches); nothing in use leaves memory, unlike a working-set trim (2026-12-18: the heaps were 70-87 % free pages after
+/// the shell work at start: app lists, Start's pins, adapters).
+pub fn tidy() {
+    #[repr(C)] struct Opt { version: u32, flags: u32 }
+    let o = Opt { version: 1, flags: 0 };
+    unsafe {
+        let _ = windows::Win32::System::Memory::HeapSetInformation(None, windows::Win32::System::Memory::HEAP_INFORMATION_CLASS(3), Some(&o as *const _ as _), std::mem::size_of::<Opt>());
+    }
+}
+
 pub fn log(line: &str) {
     if std::env::var_os("OMEGA_DOCK_LOG").is_none() { return; }
     let path = std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(r".omega\dock.log");
@@ -77,6 +91,12 @@ pub fn dock_ref() -> Option<&'static Dock> { unsafe { DOCK.as_ref() } }
 
 fn lo(lp: LPARAM) -> f32 { (lp.0 & 0xffff) as i16 as f32 }
 fn hi(lp: LPARAM) -> f32 { ((lp.0 >> 16) & 0xffff) as i16 as f32 }
+
+/// The floating notes' windows (dock/notes.rs).
+pub extern "system" fn note_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(r) = dock().and_then(|d| d.note_msg(hwnd, msg, wp, lp)) { return r; }
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let Some(d) = dock() else { return unsafe { DefWindowProcW(hwnd, msg, wp, lp) } };
@@ -107,6 +127,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_RAISE => d.raise_top(true),
         crate::dock::WM_PROBE => d.probe(wp.0),
         crate::dock::WM_AJUSTES => d.open_ajustes(),
+        crate::dock::WM_SHELF_DRAG => {
+            let files = d.shelf_drag();
+            if !files.is_empty() {
+                shelf::drag(hwnd, &files); // until the drop: messages keep coming to this procedure meanwhile
+                if let Some(d) = dock() { d.shelf_dropped(); }
+            }
+        }
         WM_TIMER => d.on_timer(wp.0),
         WM_DISPLAYCHANGE | WM_DPICHANGED => d.set_scale(unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0),
         WM_DESTROY => {
@@ -121,39 +148,39 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     LRESULT(0)
 }
 
-/// Dark native menus (the right-click menus): uxtheme's SetPreferredAppMode(ForceDark) + FlushMenuThemes, by ordinal.
-fn dark_menus() {
-    unsafe {
-        let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else { return };
-        if let Some(set) = GetProcAddress(ux, PCSTR(135 as *const u8)) {
-            let set: extern "system" fn(i32) -> i32 = std::mem::transmute(set);
-            set(2);
-        }
-        if let Some(flush) = GetProcAddress(ux, PCSTR(136 as *const u8)) {
-            let flush: extern "system" fn() = std::mem::transmute(flush);
-            flush();
-        }
-    }
-}
-
-/// File drops: the dock decides from the cursor's x (screen -> window).
+/// File drops: the dock decides from the cursor's place (screen -> window).
 struct Drops(HWND);
 impl Drops {
-    fn x(&self, sx: i32, sy: i32) -> f32 {
+    fn at(&self, sx: i32, sy: i32) -> (f32, f32) {
         let mut p = POINT { x: sx, y: sy };
         unsafe { let _ = ScreenToClient(self.0, &mut p); }
-        p.x as f32
+        (p.x as f32, p.y as f32)
     }
 }
 impl drop::DropSink for Drops {
-    fn over(&self, x: i32, y: i32) -> bool { dock().is_some_and(|d| d.drop_over(self.x(x, y))) }
-    fn take(&self, x: i32, y: i32, files: Vec<String>) { if let Some(d) = dock() { d.drop_files(self.x(x, y), files); } }
+    fn over(&self, x: i32, y: i32) -> bool { dock().is_some_and(|d| { let (x, y) = self.at(x, y); d.drop_over(x, y) }) }
+    fn take(&self, x: i32, y: i32, files: Vec<String>) { if let Some(d) = dock() { let (x, y) = self.at(x, y); d.drop_files(x, y, files); } }
     fn leave(&self) { if let Some(d) = dock() { d.drop_leave(); } }
+}
+
+/// Task Scheduler starts the dock at below-normal CPU, low disk and low memory priority, and every program opened from the
+/// dock, games included, was born with the same (measured 2026-12-22). Back to what Explorer gives them.
+fn normal_priority() {
+    #[link(name = "ntdll")]
+    unsafe extern "system" { fn NtSetInformationProcess(h: HANDLE, class: i32, info: *const u32, len: u32) -> i32; }
+    unsafe {
+        use windows::Win32::System::Threading::*;
+        let me = GetCurrentProcess();
+        let cpu = SetPriorityClass(me, NORMAL_PRIORITY_CLASS).is_ok();
+        let (disk, mem) = (NtSetInformationProcess(me, 33, &2, 4), NtSetInformationProcess(me, 39, &5, 4)); // ProcessIoPriority, ProcessPagePriority: normal
+        if !cpu || disk != 0 || mem != 0 { log(&format!("prioridade normal: cpu {cpu} disco {disk:#x} memória {mem:#x}")); }
+    }
 }
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--claude-hook") { std::process::exit(claude::hook_main()); }
+    if args.get(1).map(String::as_str) == Some("--icons") { std::process::exit(agent_win::icons_main()); }
     if args.get(1).map(String::as_str) == Some("--ajustes") {
         // "omega-dock --ajustes": the running dock opens its Ajustes (the Omega settings)
         unsafe { if let Ok(h) = FindWindowW(w!("OmegaDock"), None) { let _ = PostMessageW(h, crate::dock::WM_AJUSTES, WPARAM(0), LPARAM(0)); } }
@@ -168,8 +195,14 @@ fn main() -> Result<()> {
         // one dock per session
         let _single = windows::Win32::System::Threading::CreateMutexW(None, true, w!("Local\\OmegaDockNative"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS { return Ok(()); }
+        normal_priority();
+        // ahead of busy work (an extraction, a compile) when it has to move: the UI thread only runs when something happens
+        let _ = windows::Win32::System::Threading::SetThreadPriority(windows::Win32::System::Threading::GetCurrentThread(), windows::Win32::System::Threading::THREAD_PRIORITY_HIGHEST);
+        // its memory stays in RAM: after a big extraction fills the file cache, a trimmed dock had to read itself back from
+        // a busy disk to come up (seconds). ~40 MB kept resident; above that Windows trims as usual.
+        let _ = windows::Win32::System::Memory::SetProcessWorkingSetSizeEx(windows::Win32::System::Threading::GetCurrentProcess(), 40 << 20, 256 << 20,
+            windows::Win32::System::Memory::QUOTA_LIMITS_HARDWS_MIN_ENABLE | windows::Win32::System::Memory::QUOTA_LIMITS_HARDWS_MAX_DISABLE);
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        dark_menus();
         let s = GetDpiForSystem() as f32 / 96.0;
         let inst = GetModuleHandleW(None)?;
         let class = w!("OmegaDock");
@@ -189,6 +222,7 @@ fn main() -> Result<()> {
         if let Some(d) = dock() {
             d.hide_zebar();
             d.start_agent();
+            d.shelf_load();
             dock::taskbar_clickthrough(true);
         }
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
