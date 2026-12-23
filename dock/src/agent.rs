@@ -119,6 +119,8 @@ impl Wake {
 /// "refresh": every state otherwise sent only on change goes out again
 pub static RESEND_MAIN: AtomicBool = AtomicBool::new(false);
 static MAIN_WAKE: Wake = Wake::new();
+/// the window in front, the full screen or a device changed: the main loop looks now instead of at its next turn
+pub fn poke() { MAIN_WAKE.set(); }
 /// a device came or went: batteries are re-read at this time (ms since START), 0 = nothing pending
 pub static DEV_DUE: AtomicU64 = AtomicU64::new(0);
 static START: OnceLock<Instant> = OnceLock::new();
@@ -178,30 +180,32 @@ fn watch_settings() {
 
 pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) { let _ = std::thread::Builder::new().name(name.into()).spawn(f); }
 
-/// Once a second: performance mode, the audio-output habits, drives, the Recycle Bin, RAM/GPU alerts, batteries.
+/// Performance mode, the audio-output habits, drives, the Recycle Bin, RAM/GPU alerts, batteries: on what poke() tells it,
+/// else every 3 s (every second while a drive may be mounting or a game has just left).
 fn main_loop() {
     use crate::{agent_sys as s, agent_win as w};
     w::com_init(false);
     w::perf_restore(); // values left behind by a run that was killed while a game was open
     s::toast_register();
     let mut perf = w::PerfState::default();
-    let (mut tick, mut force, mut next_batt) = (0u32, true, 0u64);
+    let (mut trash_at, mut next_batt, mut quick) = (0u64, 0u64, 0u64);
     loop {
-        if RESEND_MAIN.swap(false, Relaxed) { perf.announced = false; s::trash_resend(); }
+        let force = RESEND_MAIN.swap(false, Relaxed);
+        if force { perf.announced = false; s::trash_resend(); }
         w::perf_tick(&mut perf);
         s::habit_tick();
         s::check_drives();
-        if tick % 3 == 0 && !perf.game && s::DOCK_UP.load(Relaxed) { s::check_trash(); }
+        if now_ms() >= trash_at && !perf.game && s::DOCK_UP.load(Relaxed) { s::check_trash(); trash_at = now_ms() + 2900; }
         s::check_events();
-        tick = tick.wrapping_add(1);
         let due = DEV_DUE.load(Relaxed);
+        if due != 0 { quick = now_ms() + 8000; }
         let dev_due = due != 0 && now_ms() >= due;
         if dev_due { let _ = DEV_DUE.compare_exchange(due, 0, Relaxed, Relaxed); }
         if force || dev_due || now_ms() >= next_batt {
             if !w::FULLSCREEN.load(Relaxed) && !perf.on { say(Msg::Batteries(s::batteries())); } // no device I/O while gaming
             next_batt = now_ms() + 30_000;
         }
-        force = MAIN_WAKE.wait(1000);
+        MAIN_WAKE.wait(if perf.settling() || now_ms() < quick { 1000 } else { 3000 });
     }
 }
 

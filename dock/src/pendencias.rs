@@ -56,15 +56,23 @@ fn scan(dir: &PathBuf) -> Vec<Dl> {
     v
 }
 
-/// once a second (a directory listing: cheap); a message only when something changed
+/// Woken by the folder; looks once a second only while something is coming down (its growing size makes no event). A
+/// message only when something changed.
 pub fn watch() {
-    spawn("pendencias", || {
+    spawn("pendencias", || unsafe {
+        use windows::Win32::Storage::FileSystem::{FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME};
+        use windows::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
         let Some(dir) = downloads_dir() else { return };
+        let h = FindFirstChangeNotificationW(&windows::core::HSTRING::from(dir.as_os_str()), false, FILE_NOTIFY_CHANGE_FILE_NAME).ok();
         let mut last: Option<Vec<Dl>> = None;
         loop {
             let now = scan(&dir);
+            let busy = !now.is_empty();
             if last.as_ref() != Some(&now) { say(Msg::Downloads(now.clone())); last = Some(now); }
-            std::thread::sleep(Duration::from_secs(1));
+            match h {
+                Some(h) if !busy => if WaitForSingleObject(h, 60_000) == WAIT_OBJECT_0 { let _ = FindNextChangeNotification(h); },
+                _ => std::thread::sleep(Duration::from_secs(1)),
+            }
         }
     });
 }

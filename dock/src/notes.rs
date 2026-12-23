@@ -4,19 +4,23 @@
 //! and hides them all, its right-click lists them (and the ones thrown away), its middle click makes a new one.
 //! Each note is its own small window of the dock's glass, tinted by its colour, its outline lit while written in:
 //! - the first line is its title; to-dos ("[] "), bullets ("- ") and numbers ("1. ") carry on with Enter; bold, italic,
-//!   underline and highlighter; web addresses open with a click (the text's own rules: note_text.rs);
+//!   underline and highlighter; web addresses, e-mails and paths open with a click; "@15:30" or "@amanhã 9h" becomes a
+//!   reminder, "12*3=" its answer, "total=" the sum of the lines above (the text's own rules: note_text.rs);
 //! - the top bar's buttons show only under the mouse or while writing, and change with what is being done: a palette
 //!   for the colour, the styles while text is selected, "mais" for the rest. The foot says what the one under the
 //!   mouse does, or how much of the list is done;
 //! - moved by its top bar (drawn to the screen's edges and the other notes; not with Shift), sized by any edge, rolled up
 //!   to its title by a double click on the bar, on top of the windows or behind them;
 //! - thrown away in one click: a strip with "Desfazer" stays for a moment, and the note 30 days in the button's menu.
-//! Kept in %USERPROFILE%\.omega\notes.json; hidden while a game or anything full screen is in front.
+//! Win+Alt+N makes one from anywhere. A reminder due brings its note up, lit, with a Windows notification.
+//! Kept in %USERPROFILE%\.omega\notes.json, with yesterday's beside it; hidden while a game or anything full screen is in
+//! front.
 use super::*;
 #[path = "note_text.rs"]
-mod note_text;
+pub(super) mod note_text;
 use note_text::{self as nt, Ch, BOLD, ITALIC, MARK, UNDER};
 use serde_json::{json, Value};
+use crate::when;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, SetFocus, VK_MENU};
 
@@ -44,13 +48,15 @@ const T_SAVE: usize = 1;
 const T_HIDE: usize = 2;
 const T_ROLL: usize = 3;
 const T_GONE: usize = 4;
-const HINT: &str = "Título\nEscreva aqui. Digite [] para uma lista de tarefas ou - para marcadores.";
+const HINT: &str = "Título\nEscreva aqui. Digite [] para uma lista de tarefas, @15:30 para um lembrete ou 12*3= para a conta.";
+/// the bell's choices: what the button says, what it is read as (when.rs), what the foot says of it
+const SOON: [(&str, &str, &str); 4] = [("10 min", "10min", "Lembrar em 10 minutos"), ("1 h", "+1h", "Lembrar em 1 hora"), ("19h", "19h", "Lembrar às 19:00"), ("Amanhã", "amanhã", "Lembrar amanhã às 9:00")];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum NBtn { Palette, Paint(usize), List, Bullets, New, More, Delete, Style(u8), Copy, Back, Pin, Twin, Sweep, Roll, Undo }
+enum NBtn { Palette, Paint(usize), List, Bullets, New, More, Delete, Style(u8), Copy, Back, Pin, Twin, Sweep, Roll, Undo, Bell, Soon(usize) }
 /// what the top bar offers
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Bar { Main, Palette, Style, More, Gone }
+enum Bar { Main, Palette, Style, More, Bell, Gone }
 /// what the last edit was: letters typed one after another undo together
 #[derive(Clone, Copy, PartialEq)]
 enum Edit { Typing, Whole }
@@ -93,6 +99,8 @@ pub(super) struct Note {
     pin: bool,
     /// thrown away (when): the strip with "Desfazer"
     gone: Option<u64>,
+    /// the box just ticked: it pops as it is drawn
+    ticked: Option<usize>,
     /// where it is on screen, at its full height, kept as it moves: saved from here (at exit its window may be gone)
     rect: RECT,
     /// the size it was last drawn for
@@ -124,6 +132,26 @@ struct Ui {
 }
 
 fn notes_file() -> std::path::PathBuf { std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(r".omega\notes.json") }
+fn notes_bak() -> std::path::PathBuf { notes_file().with_extension("bak.json") }
+/// `text` into `f`, whole or not at all; the one there goes to `bak` first when that is a day old.
+fn keep(f: &std::path::Path, bak: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let old = |p: &std::path::Path| p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|d| d.as_secs() > 86_400);
+    if f.exists() && old(bak) {
+        let new = bak.with_extension("tmp");
+        std::fs::write(&new, std::fs::read(f)?)?; // not a copy: that would keep the original's date
+        std::fs::rename(new, bak)?;
+    }
+    let tmp = f.with_extension("json.tmp");
+    let mut o = std::fs::File::create(&tmp)?;
+    o.write_all(text.as_bytes())?;
+    o.sync_all()?; // a power cut right after the rename left files full of zeros
+    drop(o);
+    std::fs::rename(tmp, f)
+}
+/// the clipboard's text as a note takes it
+fn clean(t: &[u16]) -> Vec<Ch> { t.iter().filter(|&&c| c != 13 && c != 0).map(|&c| Ch(c, 0)).collect() }
+fn next_bell(t: &[Ch]) -> Option<i64> { let now = when::now(); nt::bells(t, now).iter().filter(|b| !b.rung && b.when > now).map(|b| b.when).min() }
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64) }
 fn down(vk: u16) -> bool { unsafe { GetKeyState(vk as i32) < 0 } }
 fn cursor() -> POINT { let mut p = POINT::default(); unsafe { let _ = GetCursorPos(&mut p); } p }
@@ -158,13 +186,14 @@ impl Dock {
 
     /// Its right-click: every note by its title, and the last ones thrown away.
     pub(super) fn notes_menu(&mut self) {
-        let mut rows = vec![row("plus", "Nova nota", |d| d.note_new(None))];
-        let live: Vec<(isize, String)> = self.notes.iter().filter(|n| n.gone.is_none()).map(|n| (n.hwnd.0 as isize, nt::title(&n.text))).collect();
+        let mut rows = vec![row("plus", "Nova nota  ·  Win+Alt+N", |d| d.note_new(None))];
+        if let Some(t) = clip_get().map(|v| clean(&v)).filter(|t| t.iter().any(|&c| !nt::is_space(c))) { rows.push(row("copy", "Nota com o texto copiado", move |d| d.note_with(None, t))); }
+        let live: Vec<(isize, String, bool)> = self.notes.iter().filter(|n| n.gone.is_none()).map(|n| (n.hwnd.0 as isize, nt::title(&n.text), next_bell(&n.text).is_some())).collect();
         if !live.is_empty() { rows.push(row("note", if self.notes_shown { "Esconder as notas" } else { "Mostrar as notas" }, |d| d.notes_button())); }
         if live.len() > 1 { rows.push(row("w-apps", "Arrumar na tela", |d| d.notes_tidy())); }
         rows.push(None);
         let short = |t: &str| if t.chars().count() > 34 { format!("{}…", t.chars().take(33).collect::<String>().trim_end()) } else { t.to_owned() };
-        for (h, t) in live.iter().rev().take(8) { let h = *h; rows.push(row("chevron", short(t), move |d| d.note_go(h))); }
+        for (h, t, bell) in live.iter().rev().take(8) { let h = *h; rows.push(row(if *bell { "aj-bell" } else { "chevron" }, short(t), move |d| d.note_go(h))); }
         rows.push(None);
         for v in self.notes_trash.iter().rev().take(4) {
             let id = v["gone"].as_u64().unwrap_or(0);
@@ -174,6 +203,74 @@ impl Dock {
     }
 
     pub(super) fn notes_new(&mut self) { self.note_new(None); }
+    /// Win+Alt+N, wherever the keyboard is; never over a game
+    pub fn notes_hotkey(&mut self) { if !self.game && !self.fullscreen { self.note_new(None); } }
+    /// The shortcut is taken only while the notes are switched on.
+    pub(super) fn notes_keys(&self, on: bool) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        unsafe {
+            let _ = UnregisterHotKey(self.hwnd, 1);
+            if on { if let Err(e) = RegisterHotKey(self.hwnd, 1, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 0x4E) { log(&format!("Win+Alt+N: {e}")); } }
+        }
+    }
+
+    // ---------- reminders ----------
+
+    /// Once a minute, with the clock: what is due rings (after a time off too), its note comes up lit without taking the
+    /// keyboard. Nothing of its own runs in between.
+    pub(super) fn notes_ring(&mut self) -> bool {
+        if self.notes.is_empty() || !crate::settings::flag("/dock/show_notes", false) { return false; }
+        let t = when::now();
+        let mut rang = false;
+        for i in 0..self.notes.len() {
+            let n = &mut self.notes[i];
+            if n.gone.is_some() { continue; }
+            let was = nt::raw(&n.text);
+            let due = nt::ring(&mut n.text, t);
+            if nt::raw(&n.text) == was { let _ = self.note_foot(i); continue; } // "amanhã" becomes "hoje" by itself
+            for (v, _) in n.undo.iter_mut().chain(&mut n.redo) { nt::ring(v, t); } // Ctrl+Z doesn't make it ring again
+            rang = true;
+            let title = nt::title(&n.text);
+            let _ = self.note_text(i);
+            if due.is_empty() { continue; }
+            for (said, at) in &due {
+                let head = if t - at > 2 { format!("Lembrete de {}", when::stamp(*at, t)) } else { "Lembrete".into() };
+                self.send(&format!("toast {head}\t{}", if said.is_empty() { &title } else { said }.chars().take(200).collect::<String>()));
+            }
+            if self.notes[i].rolled { self.note_roll(i, false); }
+            if self.game || self.fullscreen { continue; }
+            let _ = self.note_show(i, true, false);
+            unsafe { let _ = SetWindowPos(self.notes[i].hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+            let _ = self.note_pop(i, 1.06);
+            let _ = self.note_shine(i, 4);
+        }
+        if rang { self.notes_save(); }
+        rang
+    }
+    /// Every reminder still to come: when, what for, whose; the soonest first (the clock's calendar).
+    pub(super) fn notes_bells(&self) -> Vec<(i64, String, isize)> {
+        let now = when::now();
+        let mut v: Vec<_> = self.notes.iter().filter(|n| n.gone.is_none()).flat_map(|n| nt::bells(&n.text, now).into_iter().filter(|b| !b.rung).map(|b| {
+            let (st, en) = nt::line_of(&n.text, b.at);
+            let said = nt::says(&n.text[st..en]);
+            (b.when, if said.is_empty() { nt::title(&n.text) } else { said }, n.hwnd.0 as isize)
+        })).collect();
+        v.sort();
+        v
+    }
+    /// The outline glows in the note's colour, `times` over.
+    fn note_shine(&self, i: usize, times: i32) -> Result<()> {
+        let (c, n, s) = (&self.c, &self.notes[i], self.s);
+        let t = COLORS[n.color].0;
+        let rest = if n.focused { Rgba(t.0, t.1, t.2, 0.55) } else { Rgba(255, 255, 255, 0.13) }.ui();
+        let (col, wide) = (c.CreateColorKeyFrameAnimation()?, c.CreateScalarKeyFrameAnimation()?);
+        for (at, v, w) in [(0.0, rest, 1.0), (0.3, t.ui(), 2.5 * s), (1.0, rest, 1.0)] { col.InsertKeyFrame(at, v)?; wide.InsertKeyFrame(at, w)?; }
+        for a in [col.cast::<KeyFrameAnimation>()?, wide.cast()?] { a.SetDuration(ms(900))?; a.SetIterationCount(times)?; }
+        let b = c.CreateColorBrushWithColor(rest)?;
+        n.ui.rim.SetStrokeBrush(&b)?;
+        b.StartAnimation(h!("Color"), &col)?;
+        n.ui.rim.StartAnimation(h!("StrokeThickness"), &wide)
+    }
 
     /// notes for the Start panel's search: those that say all of `words` (already folded)
     pub(super) fn notes_find(&self, words: &[String]) -> Vec<String> {
@@ -252,12 +349,23 @@ impl Dock {
     /// The saved notes, at start (only when the button is on: nothing is made for someone who never uses them).
     pub(super) fn notes_load(&mut self) {
         if !self.notes.is_empty() { return; }
-        let Ok(t) = std::fs::read_to_string(notes_file()) else { return };
-        let Ok(v) = serde_json::from_str::<Value>(&t) else { return };
+        let (f, bak) = (notes_file(), notes_bak());
+        let read = |p: &std::path::Path| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object);
+        let v = match read(&f) {
+            Some(v) => v,
+            None => {
+                // it can't be read: set aside, never written over, and yesterday's take its place
+                if f.exists() { let _ = std::fs::rename(&f, f.with_file_name(format!("notes-ilegivel-{}.json", now()))); }
+                let Some(v) = read(&bak) else { return };
+                self.send("toast Notas\tO arquivo das notas estava ilegível. Voltei com a última cópia boa.");
+                v
+            }
+        };
         self.notes_shown = v["shown"].as_bool().unwrap_or(true);
         self.notes_trash = v["trash"].as_array().cloned().unwrap_or_default();
         for n in v["notes"].as_array().into_iter().flatten() { if let Err(e) = self.note_from(n) { log(&format!("note: {e}")); } }
         self.notes_sync();
+        self.notes_ring(); // what was due while the computer was off
     }
     fn note_from(&mut self, v: &Value) -> Result<()> {
         let s = self.s;
@@ -283,13 +391,24 @@ impl Dock {
         let r = n.rect;
         json!({ "x": r.left, "y": r.top, "w": r.right - r.left, "h": r.bottom - r.top, "color": n.color, "text": nt::string(&n.text), "style": nt::runs(&n.text), "zoom": n.zoom, "pin": n.pin, "rolled": n.rolled })
     }
-    pub(super) fn notes_save(&self) {
+    pub(super) fn notes_save(&self) { self.notes_write(false); }
+    /// Off the UI thread (a busy disk would hold it), the newest one winning; `wait`: done on return (the dock is closing).
+    pub(super) fn notes_write(&self, wait: bool) {
+        use std::sync::{atomic::{AtomicU64, Ordering}, Mutex};
+        static ASKED: AtomicU64 = AtomicU64::new(0);
+        static WRITTEN: Mutex<u64> = Mutex::new(0);
         let notes: Vec<Value> = self.notes.iter().filter(|n| n.gone.is_none()).map(Self::note_value).collect();
         let old = now().saturating_sub(KEEP_MS);
         let trash: Vec<&Value> = self.notes_trash.iter().skip(self.notes_trash.len().saturating_sub(KEEP)).filter(|v| v["gone"].as_u64().unwrap_or(0) > old).collect();
-        let f = notes_file();
-        let tmp = f.with_extension("json.tmp");
-        if std::fs::write(&tmp, json!({ "shown": self.notes_shown, "notes": notes, "trash": trash }).to_string()).is_ok() { let _ = std::fs::rename(&tmp, &f); }
+        let text = json!({ "shown": self.notes_shown, "notes": notes, "trash": trash }).to_string();
+        let me = ASKED.fetch_add(1, Ordering::Relaxed) + 1;
+        let job = move || {
+            let Ok(mut last) = WRITTEN.lock() else { return };
+            if *last > me { return; }
+            *last = me;
+            if let Err(e) = keep(&notes_file(), &notes_bak(), &text) { log(&format!("notes: {e}")); }
+        };
+        if wait { job() } else { std::thread::spawn(job); }
     }
     fn note_later(&self, i: usize) { unsafe { SetTimer(self.notes[i].hwnd, T_SAVE, 700, None); } }
 
@@ -308,7 +427,8 @@ impl Dock {
     // ---------- made, thrown away, brought back ----------
 
     /// A new note, next to `from` (or over the dock's right side), focused to write in.
-    fn note_new(&mut self, from: Option<HWND>) {
+    fn note_new(&mut self, from: Option<HWND>) { self.note_with(from, vec![]); }
+    pub(super) fn note_with(&mut self, from: Option<HWND>, text: Vec<Ch>) {
         if self.notes.is_empty() { self.notes_load(); }
         let s = self.s;
         let (w, h) = ((290.0 * s) as i32, (250.0 * s) as i32);
@@ -328,7 +448,7 @@ impl Dock {
         };
         // the first colour no note has yet
         let color = (0..COLORS.len()).find(|c| self.notes.iter().all(|n| n.color != *c)).unwrap_or(self.notes.len() % COLORS.len());
-        if let Err(e) = self.note_make(RECT { left: x, top: y, right: x + w, bottom: y + h }, vec![], color) { log(&format!("note: {e}")); return; }
+        if let Err(e) = self.note_make(RECT { left: x, top: y, right: x + w, bottom: y + h }, text, color) { log(&format!("note: {e}")); return; }
         self.note_born();
     }
     /// the last one made: on screen and written in
@@ -411,7 +531,7 @@ impl Dock {
             for v in [ui.caret.cast::<Visual>()?, ui.title.cast()?, ui.bar.cast()?] { v.SetOpacity(0.0)?; }
             let len = text.len();
             self.notes.push(Note { hwnd: h, _target: target, root, ui, text, at: len, anchor: len, pen: None, scroll: 0.0, tall: 0.0, color, zoom: 1.0, layout: None, links: vec![], undo: vec![], redo: vec![], typed: None,
-                bar: Bar::Main, selecting: false, double: None, pressed: None, grip: None, focused: false, hot: false, over: None, shown: false, rolled: false, pin: true, gone: None, rect: r, built: (0, 0) });
+                bar: Bar::Main, selecting: false, double: None, pressed: None, grip: None, focused: false, hot: false, over: None, shown: false, rolled: false, pin: true, gone: None, ticked: None, rect: r, built: (0, 0) });
         }
         let i = self.notes.len() - 1;
         self.note_chrome(i)?;
@@ -517,6 +637,8 @@ impl Dock {
             NBtn::Twin => "Duplicar",
             NBtn::Sweep => "Tirar os itens feitos",
             NBtn::Roll => "Recolher · 2 cliques no topo",
+            NBtn::Bell => "Lembrar",
+            NBtn::Soon(k) => SOON[k].2,
             NBtn::Undo => "",
         }
     }
@@ -535,7 +657,8 @@ impl Dock {
             Bar::Main => (vec![(NBtn::Palette, "")], vec![(NBtn::List, "checklist"), (NBtn::New, "plus"), (NBtn::More, "dots"), (NBtn::Delete, "trash")]),
             Bar::Palette => ((0..COLORS.len()).map(|k| (NBtn::Paint(k), "")).collect(), vec![]),
             Bar::Style => (vec![(NBtn::Style(BOLD), "bold"), (NBtn::Style(ITALIC), "italic"), (NBtn::Style(UNDER), "underline"), (NBtn::Style(MARK), "marker")], vec![(NBtn::Bullets, "bullets"), (NBtn::List, "checklist"), (NBtn::Copy, "copy")]),
-            Bar::More => (vec![(NBtn::Back, "chevron-left")], vec![(NBtn::Pin, if pin { "unpin" } else { "pin" }), (NBtn::Twin, "twin"), (NBtn::Copy, "copy"), (NBtn::Sweep, "sweep"), (NBtn::Roll, "more")]),
+            Bar::More => (vec![(NBtn::Back, "chevron-left")], vec![(NBtn::Bell, "aj-bell"), (NBtn::Pin, if pin { "unpin" } else { "pin" }), (NBtn::Twin, "twin"), (NBtn::Copy, "copy"), (NBtn::Sweep, "sweep"), (NBtn::Roll, "more")]),
+            Bar::Bell => (std::iter::once((NBtn::Back, "chevron-left")).chain((0..SOON.len()).map(|k| (NBtn::Soon(k), ""))).collect(), vec![]),
             Bar::Gone => (vec![], vec![(NBtn::Undo, "")]),
         };
         let pad = 8.0 * s;
@@ -544,7 +667,22 @@ impl Dock {
         let (d, y) = (BTN * s, (HEAD - BTN) / 2.0 * s);
         let mut btns = vec![];
         let put = |v: &SpriteVisual, x: f32, y: f32| -> Result<()> { v.SetOffset(v3(x.round(), y.round()))?; bar.Children()?.InsertAtTop(v) };
+        let mut pill = pad + (BTN + 2.0) * s;
         for (x, (kind, icon)) in all {
+            if let NBtn::Soon(k) = kind {
+                let (tw, th) = ((self.gfx.measure(SOON[k].0, 11.5 * s, false) + 2.0).ceil(), (16.0 * s).floor());
+                let area = (pill.round(), 6.0 * s, tw + 12.0 * s, 24.0 * s);
+                pill += area.2 + 3.0 * s;
+                let text = c.CreateSpriteVisual()?;
+                text.SetBrush(&self.gfx.text_brush(&c, tw as u32, th as u32, s, 0, &[Line { text: SOON[k].0, size: 11.5, bold: false, color: TEXT, top: 0.0 }])?)?;
+                text.SetSize(v2(tw, th))?;
+                let (base, hv) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+                for v in [&base, &hv] { solid(&c, v, Rgba(255, 255, 255, 0.10), area.2, area.3, area.3 / 2.0)?; put(v, area.0, area.1)?; }
+                hv.SetOpacity(0.0)?;
+                put(&text, area.0 + 6.0 * s, area.1 + 4.0 * s)?;
+                btns.push((area, kind, hv));
+                continue;
+            }
             if kind == NBtn::Undo {
                 // the strip: what happened, and the way back
                 let bw = 78.0 * s;
@@ -616,12 +754,17 @@ impl Dock {
         let (w, _) = self.note_size(i);
         let n = &self.notes[i];
         let (done, all) = nt::count(&n.text);
-        let said = match n.over { Some(b) => self.note_label(i, b).to_owned(), None if all > 0 => format!("{done} de {all}"), None => String::new() };
+        let bell = next_bell(&n.text).map(|t| format!("lembra {}", when::say(t, when::now())));
+        let said = match n.over {
+            Some(b) => self.note_label(i, b).to_owned(),
+            None if n.bar == Bar::Bell => "ou escreva @15:30, @amanhã 9h".into(),
+            None => (all > 0).then(|| format!("{done} de {all}")).into_iter().chain(bell).collect::<Vec<_>>().join("  ·  "),
+        };
         if said == n.ui.said { return Ok(()); }
         let (foot, tint) = (n.ui.foot.clone(), COLORS[n.color].0);
         foot.Children()?.RemoveAll()?;
         let mut x = 0.0;
-        if n.over.is_none() && all > 0 {
+        if n.over.is_none() && all > 0 && n.bar != Bar::Bell {
             let (bw, bh) = (64.0 * s, 4.0 * s);
             for (len, col) in [(bw, Rgba(255, 255, 255, 0.14)), (bw * done as f32 / all as f32, tint)] {
                 if len < 1.0 { continue; }
@@ -675,6 +818,11 @@ impl Dock {
             }
             let links = if empty { vec![] } else { nt::links(t) };
             for &(a, b) in &links { layout.SetUnderline(true, range(a, b - a))?; fx.push((a as u32, (b - a) as u32, LINK)); }
+            for b in if empty { vec![] } else { nt::bells(t, when::now()) } {
+                // the plain symbol: the emoji font's clock has its own colours
+                layout.SetFontFamilyName(w!("Segoe UI Symbol"), range(b.at, 1))?;
+                fx.push((b.at as u32, (b.end - b.at) as u32, if b.rung { gfx::TEXT3 } else { tint }));
+            }
             for st in nt::starts(t, 0, t.len()) {
                 let Some(it) = nt::item(t, st) else { continue };
                 match it.kind {
@@ -724,7 +872,11 @@ impl Dock {
         n.ui.boxes.Children()?.RemoveAll()?;
         let d = (15.0 * s * z).round();
         let (open, tick) = (self.svg("box", 15.0 * z, TEXT2), self.svg("check", 11.0 * z, Rgba(20, 20, 22, 1.0)));
+        let new = self.notes[i].ticked.take();
         let n = &self.notes[i];
+        let land = c.CreateVector3KeyFrameAnimation()?; // a box just ticked springs into place
+        for (at, k) in [(0.0, 0.3), (0.55, 1.22), (1.0, 1.0)] { land.InsertKeyFrame(at, Vector3 { X: k, Y: k, Z: 1.0 })?; }
+        land.SetDuration(ms(300))?;
         for (at, ticked) in boxes {
             let (x, y, h) = caret_xy(n, at);
             let (ox, oy) = ((x + s).round(), (y + (h - d) / 2.0 + 0.5 * s).round());
@@ -733,17 +885,20 @@ impl Dock {
                 v.SetBrush(b)?;
                 v.SetSize(v2(w, w))?;
                 v.SetOffset(v3(ox + o, oy + o))?;
+                if new == Some(at) { v.SetCenterPoint(v3(w / 2.0, w / 2.0))?; v.StartAnimation(h!("Scale"), &land)?; }
                 n.ui.boxes.Children()?.InsertAtTop(&v)
             };
             if ticked {
                 let f = c.CreateSpriteVisual()?;
                 solid(&c, &f, tint, d, d, 4.5 * s * z)?;
                 f.SetOffset(v3(ox, oy))?;
+                if new == Some(at) { f.SetCenterPoint(v3(d / 2.0, d / 2.0))?; f.StartAnimation(h!("Scale"), &land)?; }
                 n.ui.boxes.Children()?.InsertAtTop(&f)?;
                 if let Some(b) = &tick { put(b, d * 11.0 / 15.0, d * 2.0 / 15.0)?; }
             } else if let Some(b) = &open { put(b, d, 0.0)?; }
         }
         self.note_place(i, true)?;
+        if new.is_some() && matches!(nt::count(&self.notes[i].text), (d, n) if d == n && n > 1) { self.note_shine(i, 1)?; } // the whole list done
         self.note_foot(i)
     }
 
@@ -883,7 +1038,16 @@ impl Dock {
         match b {
             NBtn::Palette => self.note_mode(i, Bar::Palette),
             NBtn::More => self.note_mode(i, Bar::More),
-            NBtn::Back => self.note_mode(i, Bar::Main),
+            NBtn::Back => { let to = if self.notes[i].bar == Bar::Bell { Bar::More } else { Bar::Main }; self.note_mode(i, to); }
+            NBtn::Bell => self.note_mode(i, Bar::Bell),
+            NBtn::Soon(k) => {
+                let now = when::now();
+                let Some((at, _)) = when::parse(&[SOON[k].1], now, true) else { return };
+                let n = &self.notes[i];
+                let (t, p) = nt::set_bell(&n.text, n.at, at, now);
+                self.note_mode(i, Bar::Main);
+                self.note_edit(i, t, p, Edit::Whole);
+            }
             NBtn::Paint(k) => { self.notes[i].color = k; self.notes[i].bar = Bar::Main; let _ = self.note_chrome(i); let _ = self.note_text(i); self.notes_save(); }
             NBtn::List => self.note_lines(i, |t, a, b| nt::toggle_list(t, a, b, nt::Kind::Box)),
             NBtn::Bullets => self.note_lines(i, |t, a, b| nt::toggle_list(t, a, b, nt::Kind::Dot)),
@@ -982,7 +1146,7 @@ impl Dock {
                 let n = &mut self.notes[i];
                 n.focused = msg == WM_SETFOCUS;
                 (n.typed, n.pen) = (None, None);
-                if !n.focused && matches!(n.bar, Bar::Palette | Bar::More) { self.note_mode(i, Bar::Main); }
+                if !n.focused && matches!(n.bar, Bar::Palette | Bar::More | Bar::Bell) { self.note_mode(i, Bar::Main); }
                 let _ = self.note_rim(i);
                 let _ = self.note_bar_show(i);
                 let _ = self.note_place(i, false);
@@ -1004,8 +1168,8 @@ impl Dock {
                 let link = n.pressed.take().filter(|_| n.at == n.anchor);
                 if std::mem::take(&mut n.selecting) { let _ = self.note_place(i, true); }
                 if let Some(&(a, b)) = link.and_then(|k| self.notes[i].links.get(k)) {
-                    let url = nt::string(&self.notes[i].text[a..b]);
-                    self.send(&format!("shellopen {}{url}", if url.to_lowercase().starts_with("www.") { "https://" } else { "" }));
+                    let cmd = nt::open(&nt::string(&self.notes[i].text[a..b]));
+                    self.send(&cmd);
                 }
                 NONE
             }
@@ -1050,7 +1214,9 @@ impl Dock {
                 let (t, at) = self.replaced(i, &[Ch(u, n.pen.unwrap_or_else(|| style_at(&n.text, a)))]);
                 self.note_edit(i, t, at, Edit::Typing);
                 // on its own step: Ctrl+Z gives back what was typed
-                if u == 32 { if let Some((t, at)) = nt::autoform(&self.notes[i].text, at) { self.note_edit(i, t, at, Edit::Whole); } }
+                let t = &self.notes[i].text;
+                let made = match u { 32 => nt::autoform(t, at).or_else(|| nt::remind(t, at, when::now(), false)), 61 => nt::sum(t, at), _ => None };
+                if let Some((t, at)) = made { self.note_edit(i, t, at, Edit::Whole); }
                 NONE
             }
             WM_CLOSE => NONE,
@@ -1122,12 +1288,14 @@ impl Dock {
         unsafe { let _ = SetFocus(h); }
         if let Some(b) = self.notes[i].ui.btns.iter().find(|b| inside(&b.0, x, y)).map(|b| b.1) { self.note_button(i, b); return; }
         if y < HEAD * s || self.notes[i].gone.is_some() { return; }
-        if matches!(self.notes[i].bar, Bar::Palette | Bar::More) { self.note_mode(i, Bar::Main); }
+        if matches!(self.notes[i].bar, Bar::Palette | Bar::More | Bar::Bell) { self.note_mode(i, Bar::Main); }
         // a box: ticked or unticked, the caret stays where it was
         if let Some(at) = self.note_box(i, x, y) {
             let n = &self.notes[i];
             let (mut t, keep) = (n.text.clone(), n.at);
-            t[at].0 = if t[at].0 == nt::BOX { nt::TICK } else { nt::BOX };
+            let tick = t[at].0 == nt::BOX;
+            t[at].0 = if tick { nt::TICK } else { nt::BOX };
+            self.notes[i].ticked = tick.then_some(at);
             self.note_edit(i, t, keep, Edit::Whole);
             return;
         }
@@ -1207,6 +1375,7 @@ impl Dock {
             }
             (0x0D, _) => {
                 let (t2, at2) = self.replaced(i, &[]);
+                let (t2, at2) = nt::remind(&t2, at2, when::now(), true).unwrap_or((t2, at2));
                 let (v, p) = nt::enter(&t2, at2);
                 self.note_edit(i, v, p, Edit::Whole);
             }
@@ -1229,8 +1398,7 @@ impl Dock {
                 if vk == 0x58 { let mut v = t.clone(); v.drain(a..b); self.note_edit(i, v, a, Edit::Whole); }
             }
             (0x56, true) => if let Some(v) = clip_get() {
-                let v: Vec<Ch> = v.into_iter().filter(|&c| c != 13 && c != 0).map(|c| Ch(c, 0)).collect();
-                let (t, at) = self.replaced(i, &v);
+                let (t, at) = self.replaced(i, &clean(&v));
                 self.note_edit(i, t, at, Edit::Whole);
             },
             (0x5A, true) => self.note_back(i, shift),
@@ -1319,5 +1487,26 @@ pub(super) fn clip_get() -> Option<Vec<u16>> {
         });
         let _ = CloseClipboard();
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keep;
+    #[test]
+    fn notes_are_kept_whole_with_a_copy() {
+        let dir = std::env::temp_dir().join(format!("omega-notas-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (f, bak) = (dir.join("n.json"), dir.join("n.bak.json"));
+        let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default();
+        keep(&f, &bak, "1").unwrap();
+        assert_eq!((read(&f), read(&bak)), ("1".into(), "".into()));
+        keep(&f, &bak, "2").unwrap();
+        keep(&f, &bak, "3").unwrap();
+        assert_eq!((read(&f), read(&bak)), ("3".into(), "1".into()), "the copy is from the day before, not from each save");
+        std::fs::OpenOptions::new().write(true).open(&bak).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(90_000)).unwrap();
+        keep(&f, &bak, "4").unwrap();
+        assert_eq!((read(&f), read(&bak)), ("4".into(), "3".into()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

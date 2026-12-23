@@ -64,8 +64,11 @@ const T_OCCLUDE: usize = 14;
 const T_AJ_SAVE: usize = 15;
 const T_MEDIA: usize = 16;
 const T_MIX: usize = 17;
+const T_TIMER: usize = 18;
+const T_SPRING: usize = 19;
 const HOLD_MS: u32 = 320; // click and hold: the item lifts, ready to be dragged
 const SHIFT_SPRING: (f32, f32) = (0.32, 0.8); // neighbours making room under a drag: one soft overshoot
+const PRESS: f32 = -0.4; // a pressed item: this much of the lift, the other way
 const LIFT_SPRING: (f32, f32) = (0.26, 0.62); // the dragged item rising off the pill, a little bouncy
 const CLAUDE_TEXT: f32 = 104.0; // the status line's width (DIP) in the Claude slot
 
@@ -190,6 +193,10 @@ struct Item {
     content_y: f32,
     claude: Option<ClaudeParts>,
     ring: Option<ring::Ring>,
+    /// a ring that has just closed, on its way out
+    ring_out: Option<ShapeVisual>,
+    /// the clock's time (digits.rs)
+    digits: Option<digits::Digits>,
     shift: Spring, // px off its slot: making room under a drag, or landing after one
     lift: Spring,  // 0..1: picked up
     pop: Spring,   // 0..1: popped in (the reveal), 0 = shrunk away
@@ -225,6 +232,8 @@ enum PanelKind {
     /// `Dock::wins_key`'s icon
     Wins,
     Shelf,
+    /// the calendar and the timer (clock_ui.rs), over the clock
+    Clock,
 }
 impl PanelKind {
     /// grown out of the dock itself (its material stretched upward, like the Start panel), not a separate panel
@@ -245,6 +254,7 @@ enum PanelHit {
     MediaApp(String),
     Pend(pend_ui::PendAct),
     Shelf(shelf_ui::ShelfHit),
+    Clock(clock_ui::ClockHit),
     /// a window's card: brings it; its X: closes it
     Win(i64),
     WinClose(i64),
@@ -405,6 +415,9 @@ pub struct Dock {
     known_levels: HashMap<String, u8>,
     prev_levels: HashMap<String, u8>,
     clock: (String, String),
+    cal: clock_ui::Cal,
+    /// Windows asked for no animations (Settings > Accessibility > Visual effects)
+    calm: bool,
     svg_cache: HashMap<String, CompositionSurfaceBrush>,
     // sources
     agent: Option<Agent>,
@@ -492,6 +505,10 @@ mod alerta;
 mod claude_ask;
 #[path = "notes.rs"]
 mod notes;
+#[path = "digits.rs"]
+mod digits;
+#[path = "clock_ui.rs"]
+mod clock_ui;
 
 /// The capsule outline `pts` (width `full`) narrowed to `w`: the round ends keep their shape, only the straight middle
 /// shortens. The reveal's stretch without the oval ends that scaling the shape would give.
@@ -528,6 +545,11 @@ fn fade(c: &Compositor, obj: &impl Interface, prop: &HSTRING, to: f32, dur: u32)
 }
 
 
+fn calm() -> bool {
+    let mut on = windows::Win32::Foundation::TRUE;
+    unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); }
+    !on.as_bool()
+}
 fn screen() -> (i32, i32) { unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) } }
 fn batt_file() -> std::path::PathBuf { std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join(r".omega\dock-batteries.txt") }
 
@@ -586,7 +608,7 @@ impl Dock {
             apps: Vec::new(), app_icons: HashMap::new(), badges: HashMap::new(), progress: HashMap::new(), overlays: HashMap::new(), toasts: HashMap::new(), downloads: Vec::new(), dl_rate: HashMap::new(), pend_key: None, wins_key: None, wins_shown: Vec::new(), pend_shown: 0, cards_born: Instant::now(), tints: HashMap::new(), dl_runs: HashMap::new(), attn: HashSet::new(), cycle: HashMap::new(), trash: (-1, -1), shelf: Default::default(), bin: None, ajustes: None, alerta: None, asks: Vec::new(), asks_hidden: Vec::new(), ask_ui: None, notes: Vec::new(), notes_shown: false, notes_trash: Vec::new(), now: None, art: None,
             tray_icons: Vec::new(), tray_brushes: HashMap::new(), net: net::read(), vol: None, outputs: Vec::new(), bright: None,
             bright_at: Instant::now() - Duration::from_secs(10), drives: Vec::new(), devices: Vec::new(), known_levels, prev_levels: HashMap::new(),
-            clock: Default::default(), svg_cache: HashMap::new(), agent: None, tx, rx, audio: None, media: None, media_rx, tray: None,
+            clock: Default::default(), cal: Default::default(), calm: calm(), svg_cache: HashMap::new(), agent: None, tx, rx, audio: None, media: None, media_rx, tray: None,
             tray_rx, _net_watch: None, maxed: false, hot: false, fullscreen: false, perf: false, game: false, edge_started: false, pending_menu: None, jump: HashMap::new(), trace: None, sink: None,
             wheel_at: Instant::now(), slider_drag: false, knob: None, mix: Vec::new(), mix_who: HashMap::new(), zebar: None, claude: None, omega: None, clawd: None, song: None, seek: None, say: None, say_shown: 0, tidied: Instant::now(), hot_at: None, reveals: Default::default(), shape_key: [f32::NAN; 6], dance_beab: false, mon: 0, menu: None,
         };
@@ -762,7 +784,7 @@ impl Dock {
                 ic(&mut l);
             }
             Kind::More => { l.content = icon(self, if self.panel_is(PanelKind::Tray) { "less" } else { "more" }, 17.0, TEXT); l.tip = "Ícones ocultos".into(); ic(&mut l); }
-            Kind::Net => { let n = self.net.icon(); l.content = icon(self, &n, 17.0, TEXT); l.tip = self.net.tip(); ic(&mut l); }
+            Kind::Net => { let n = self.net.icon(); let off = matches!(self.net, net::Net::Off | net::Net::NoInternet(..)); l.content = icon(self, &n, 17.0, if off { gfx::AMBER } else { TEXT }); l.tip = self.net.tip(); ic(&mut l); }
             Kind::Vol => {
                 let (v, muted) = self.vol.unwrap_or((0, true));
                 l.content = icon(self, if muted || v == 0 { "mute" } else { "volume" }, 17.0, TEXT);
@@ -781,13 +803,13 @@ impl Dock {
             Kind::Notes => { l.content = icon(self, "note", 17.0, TEXT); l.tip = "Notas".into(); ic(&mut l); }
             Kind::Clock => {
                 let w = self.slot(k).w * s;
-                let (t, d) = self.clock.clone();
+                let d = self.clock.1.clone();
+                let color = if d.starts_with("Timer") { BLUE } else { TEXT2 };
                 l.content = self.gfx.text_brush(&self.c, (w - 20.0 * s).ceil() as u32, (38.0 * s) as u32, s, 1, &[
-                    Line { text: &t, size: 13.0, bold: true, color: TEXT, top: 3.0 },
-                    Line { text: &d, size: 11.5, bold: false, color: TEXT2, top: 19.5 },
+                    Line { text: &d, size: 11.5, bold: false, color, top: 19.5 },
                 ]).ok().and_then(|b| b.cast().ok()).map(|b| (b, w - 20.0 * s, 38.0 * s));
                 l.hover = Some((w, 38.0 * s, 12.0 * s));
-                l.tip = "Notificações e calendário".into();
+                l.tip = "Calendário, timer e lembretes".into();
             }
             Kind::Batt(id) => {
                 let Some(d) = self.device(id).cloned() else { return l };
@@ -1021,6 +1043,8 @@ impl Dock {
             content_y: 0.0,
             claude: None,
             ring: None,
+            ring_out: None,
+            digits: None,
             shift: Spring::new(SHIFT_SPRING, 0.2 * self.s),
             lift: Spring::new(LIFT_SPRING, 0.002),
             pop: Spring::new(POP_IN, 0.002), // at 0: it pops in as soon as the dock is up (tick)
@@ -1071,13 +1095,16 @@ impl Dock {
             it.dot.SetSize(v2(0.0, 0.0))?;
         }
         // progress: the icon steps back a little and the ring goes round it
-        let dur = if self.perf { 1 } else { 320 };
+        let dur = if self.perf || self.calm { 1 } else { 320 };
         if it.ring.is_some() != look.ring.is_some() {
             let k = if look.ring.is_some() { 0.78 } else { 1.0 };
             it.content.SetCenterPoint(v3(15.0 * s, 15.0 * s))?;
             for p in [h!("Scale.X"), h!("Scale.Y")] { fade(&c, &it.content, p, k, dur)?; }
             match it.ring.take() {
-                Some(r) => it.vis.Children()?.Remove(&r.vis)?,
+                Some(r) => {
+                    if let Some(v) = it.ring_out.take() { let _ = it.vis.Children()?.Remove(&v); }
+                    if r.done && !(self.perf || self.calm) { r.finish(&c, s)?; it.ring_out = Some(r.vis); } else { it.vis.Children()?.Remove(&r.vis)?; }
+                }
                 None => {
                     let r = ring::Ring::new(&c, s)?;
                     r.vis.SetOffset(v3((w - ring::SIDE * s) / 2.0, (h - ring::SIDE * s) / 2.0))?;
@@ -1130,6 +1157,7 @@ impl Dock {
         it.tip = look.tip;
         it.sig = sig;
         if kind == Kind::Claude { self.paint_claude(i)?; }
+        if kind == Kind::Clock { self.paint_clock(i)?; }
         if let Some((x, y, size)) = basket { self.bin_place(i, x, y, size); }
         if self.tip.slot == Some(i) { self.show_tip(i); } // the label follows (volume level, track title...)
         Ok(())
@@ -1427,7 +1455,7 @@ impl Dock {
 
     /// Something has a new target: start stepping (or, in performance mode, jump there: no animation over a game).
     fn kick(&mut self) {
-        if self.perf {
+        if self.perf || self.calm {
             self.sink = None;
             if self.hide.to == 0.0 { self.grow.set(1.0, false); }
             for sp in [&mut self.x, &mut self.a, &mut self.hide, &mut self.grow] { sp.set(sp.to, true); }
@@ -1484,6 +1512,22 @@ impl Dock {
             // the shelf; open, 20 + N: its Nth area, as a click on it does
             9 => { self.shelf_panel(); return; }
             20..=99 if self.panel_is(PanelKind::Shelf) => { if let Some(h) = self.panel.as_ref().and_then(|p| p.hits.get(what - 20)).map(|h| h.1.clone()) { self.panel_click(h, Click::Left); } return; }
+            // 200: the clock's panel; open, 201: the month after; 210 + N: its Nth area that isn't a day, as a click does
+            200 => { self.clock_panel(); return; }
+            201 if self.panel_is(PanelKind::Clock) => { self.clock_month(1); return; }
+            // 202: the network as if the line were down, until its next look (15 s at most)
+            202 => { self.net = net::beyond(self.net.clone(), windows::Win32::Networking::WinSock::NetworkConnectivityLevelHintLocalAccess); self.refresh(); return; }
+            // 240 + N: the day N on the page
+            241..=271 if self.panel_is(PanelKind::Clock) => {
+                let h = self.panel.as_ref().and_then(|p| p.hits.iter().map(|h| h.1.clone()).filter(|h| matches!(h, PanelHit::Clock(clock_ui::ClockHit::Day(d)) if crate::when::civil(*d).2 == what as i64 - 240)).next());
+                if let Some(h) = h { self.panel_click(h, Click::Left); }
+                return;
+            }
+            210..=230 if self.panel_is(PanelKind::Clock) => {
+                let h = self.panel.as_ref().and_then(|p| p.hits.iter().map(|h| h.1.clone()).filter(|h| !matches!(h, PanelHit::Clock(clock_ui::ClockHit::Day(_)))).nth(what - 210));
+                if let Some(h) = h { self.panel_click(h, Click::Left); }
+                return;
+            }
             // 15: the right-click menu of Start, 16: of the first app; 17, 18, 19: Down, Enter and Esc in it; 20 + N: its
             // Nth row lit
             15 | 16 => {
@@ -1526,7 +1570,8 @@ impl Dock {
             }
             // the sound panel: its Nth row silent or not, as a click on its icon; 50 + N: its level at 30
             20..=99 if self.panel_is(PanelKind::Sound) => { if what >= 50 { self.mix_set(what - 50, 30); } else { self.mix_mute(what - 20); } return; }
-            n if n > 100 => { let _ = self.bin_set_target(bin::fill(n as i64 - 100, (n as i64 - 100) * 100 << 20)); return; }
+            101..=199 => {
+                let n = what; let _ = self.bin_set_target(bin::fill(n as i64 - 100, (n as i64 - 100) * 100 << 20)); return; }
             _ => {}
         }
         let mut r = RECT::default();
@@ -1631,6 +1676,7 @@ impl Dock {
         }
         self.set_region();
         self.kick();
+        self.timer_tick(); // hidden, it only waited for its end
     }
 
     /// up at once, whatever covers the screen (something asked for the dock: the Ajustes from the installer)
@@ -1818,7 +1864,9 @@ impl Dock {
         let _ = self.relayout();
         self.sync_reveal();
         // the notes come with their button (at start too: settings arrive once then), and go with it
-        if crate::settings::flag("/dock/show_notes", false) { self.notes_load(); }
+        let notes = crate::settings::flag("/dock/show_notes", false);
+        if notes { self.notes_load(); }
+        self.notes_keys(notes);
         self.notes_sync();
     }
 
@@ -1877,6 +1925,7 @@ impl Dock {
         self.send("brightness ?"); // does the monitor speak DDC/CI? (shows the sun)
         self.send("apps"); // the Start panel's list, ready before its first opening
         let _ = self.relayout();
+        self.timer_load();
     }
 
     fn send(&mut self, cmd: &str) { if let Some(a) = &mut self.agent { a.send(cmd); } }
@@ -1884,8 +1933,9 @@ impl Dock {
     /// Redraws the clock when the minute changes; the next tick is aligned to the next minute.
     pub fn clock_tick(&mut self) {
         let t = unsafe { GetLocalTime() };
-        let text = (format!("{:02}:{:02}", t.wHour, t.wMinute), format!("{:02}/{:02}/{}", t.wDay, t.wMonth, t.wYear));
-        if text != self.clock { self.clock = text; self.refresh(); }
+        self.clock_show();
+        let rang = self.notes_ring();
+        self.clock_panel_tick(rang || (t.wHour, t.wMinute) == (0, 0));
         unsafe { SetTimer(self.hwnd, T_CLOCK, (60 - t.wSecond.min(59) as u32) * 1000 + 50, None); }
     }
 
@@ -1900,6 +1950,8 @@ impl Dock {
             T_BRIGHT => { if let Some(v) = self.bright { self.send(&format!("brightness {v}")); } }
             T_MEDIA => self.media_tick(),
             T_MIX => self.mix_tick(),
+            T_TIMER => self.timer_tick(),
+            T_SPRING => self.drop_spring(),
             T_NET => { self.on_net(); unsafe { SetTimer(self.hwnd, T_NET, 15_000, None); } }
             T_MENU => { if let Some(k) = self.pending_menu.take() { let pinned = self.app(&k).is_some_and(|a| a.pin.is_some()); let wins = self.app(&k).map_or(0, |a| a.wins.len()); self.app_menu(&k, &[], pinned, wins, false); } }
             T_PANEL => { if !self.hovering && !self.slider_drag { self.close_panel(); self.menu_orphan(); } }
@@ -2004,6 +2056,9 @@ impl Dock {
     }
 
     /// tray.css bounce: up 9 px at 40% and back, twice (launching an app, an app asking for attention).
+    /// Windows' settings changed: its animations may have been switched off or on.
+    pub fn set_calm(&mut self) { self.calm = calm(); }
+
     fn bounce(&self, i: usize) {
         let Some(it) = self.items.get(i) else { return };
         let run = || -> Result<()> {
@@ -2016,7 +2071,18 @@ impl Dock {
             a.SetIterationCount(2)?;
             it.content.StartAnimation(h!("Offset.Y"), &a)
         };
-        if !self.perf { let _ = run(); }
+        if self.perf || self.calm { return; }
+        let _ = run();
+        // the clock's digits are apart from its date: they go along
+        let along = |d: &digits::Digits| -> Result<()> {
+            let y = d.vis.Offset()?.Y;
+            let a = self.c.CreateScalarKeyFrameAnimation()?;
+            for (at, up) in [(0.0, 0.0), (0.4, 9.0), (1.0, 0.0)] { a.InsertKeyFrame(at, y - up * self.s)?; }
+            a.SetDuration(ms(520))?;
+            a.SetIterationCount(2)?;
+            d.vis.StartAnimation(h!("Offset.Y"), &a)
+        };
+        if let Some(d) = &it.digits { let _ = along(d); }
     }
 
     fn bounce_key(&self, key: &str) {
@@ -2122,6 +2188,7 @@ impl Dock {
         if !self.in_dock(x, y) || self.panel.as_ref().is_some_and(|p| { let (px, py, pw, ph) = p.rect; x >= px && x <= px + pw && y >= py && y <= py + ph }) { return; }
         let Some(i) = slot_at(&self.hit, x) else { return };
         // every item can be dragged: moving the cursor, or holding the button, picks it up
+        if !matches!(self.items[i].kind, Kind::Sep(_)) { self.items[i].lift.set(PRESS, false); self.kick(); } // it gives under the finger
         self.reo = Some(Reorder { kind: self.items[i].kind.clone(), x0: x, grab: x - self.hit[i].0, x, to: i, dragging: false });
         unsafe { SetCapture(self.hwnd); SetTimer(self.hwnd, T_HOLD, HOLD_MS, None); }
     }
@@ -2210,9 +2277,10 @@ impl Dock {
         self.shelf_up();
         if let Some(r) = self.reo.take() {
             unsafe { let _ = KillTimer(self.hwnd, T_HOLD); }
-            if r.dragging { self.drop_item(r); }
+            if r.dragging { self.drop_item(r); } else { self.unpress(); }
         }
     }
+    fn unpress(&mut self) { for it in &mut self.items { it.lift.set(0.0, false); } self.kick(); }
 
     /// Left button up: ends a drag, or clicks what is under the cursor.
     pub fn click(&mut self, x: f32, y: f32) {
@@ -2224,6 +2292,7 @@ impl Dock {
         if let Some(r) = self.reo.take() {
             unsafe { let _ = ReleaseCapture(); let _ = KillTimer(self.hwnd, T_HOLD); }
             if r.dragging { self.drop_item(r); return; }
+            self.unpress();
         }
         if self.launcher_at(x, y) { self.launcher_click(x, y); return; }
         if let Some(hit) = self.panel_hit(x, y) { self.panel_click(hit, Click::Left); return; }
@@ -2258,7 +2327,7 @@ impl Dock {
             Kind::Capture => unsafe { ShellExecuteW(self.hwnd, w!("open"), w!("ms-screenclip:"), None, None, SW_SHOWNORMAL); },
             Kind::Notes => self.notes_button(),
             Kind::Shelf => self.shelf_panel(),
-            Kind::Clock => self.send("notif"),
+            Kind::Clock => self.clock_panel(),
             Kind::Batt(_) | Kind::BattMore | Kind::BattNone => unsafe { ShellExecuteW(self.hwnd, w!("open"), w!("ms-settings:bluetooth"), None, None, SW_SHOWNORMAL); },
             Kind::Desk => self.send("showdesktop"),
             Kind::Claude => {
@@ -2296,6 +2365,7 @@ impl Dock {
             Kind::Vol => { if let Some(a) = &self.audio { a.toggle_mute(); } }
             Kind::Start => self.start_menu(),
             Kind::Notes => self.notes_menu(),
+            Kind::Clock => self.send("notif"),
             _ => {}
         }
     }
@@ -2332,6 +2402,10 @@ impl Dock {
             return;
         }
         if self.panel_is(PanelKind::Shelf) && self.panel_has(x, y) { self.shelf_wheel(up); return; }
+        if self.panel_is(PanelKind::Clock) && self.panel_has(x, y) {
+            if self.wheel_at.elapsed() >= Duration::from_millis(160) { self.wheel_at = Instant::now(); self.clock_month(if up { -1 } else { 1 }); }
+            return;
+        }
         let Some(i) = slot_at(&self.hit, x) else { return };
         match self.items[i].kind.clone() {
             Kind::App(key) => {
@@ -2451,6 +2525,7 @@ impl Dock {
             }
             PanelKind::Media => (w, h, slider) = self.media_build(&vis, &mut hits)?,
             PanelKind::Shelf => (w, h) = self.shelf_build(&vis, &mut hits)?,
+            PanelKind::Clock => (w, h) = self.clock_build(&vis, &mut hits)?,
             PanelKind::Sound => {
                 // .snd: 288 wide, the volume row, each app's and the microphone's (mix_ui.rs), then the outputs
                 let outs = if self.outputs.len() >= 2 { self.outputs.clone() } else { Vec::new() };
@@ -2495,8 +2570,8 @@ impl Dock {
         // the pendência capsule rises out of its own icon; the windows float over theirs; the others sit over the pill's right end
         let (x, cx) = if k.stretch() {
             (self.lay.pill_x + self.lay.pill_w / 2.0 - w / 2.0, w / 2.0)
-        } else if matches!(k, PanelKind::Wins | PanelKind::Media | PanelKind::Shelf) {
-            let over = match k { PanelKind::Media => Some(Kind::Art), PanelKind::Shelf => Some(Kind::Shelf), _ => self.wins_key.clone().map(Kind::App) };
+        } else if matches!(k, PanelKind::Wins | PanelKind::Media | PanelKind::Shelf | PanelKind::Clock) {
+            let over = match k { PanelKind::Media => Some(Kind::Art), PanelKind::Shelf => Some(Kind::Shelf), PanelKind::Clock => Some(Kind::Clock), _ => self.wins_key.clone().map(Kind::App) };
             let ix = over.map_or(self.lay.pill_x + self.lay.pill_w / 2.0, |kind| self.icon_x(&kind));
             let x = (ix - w / 2.0).clamp(4.0 * s, (self.lay.win_w as f32 - w - 4.0 * s).max(4.0 * s));
             self.glass(&vis, w, h, 24.0 * s)?;
@@ -2511,6 +2586,7 @@ impl Dock {
         self.root.Children()?.InsertAtTop(&vis)?;
         self.panel = Some(Panel { kind: k, vis, rect: (x, y, w, h), hits, t, slider, knobs: Vec::new(), cards, thumbs });
         if k == PanelKind::Media { self.media_slider()?; }
+        if k == PanelKind::Clock { self.clock_built()?; }
         Ok(())
     }
 
@@ -2624,6 +2700,7 @@ impl Dock {
             PanelHit::MediaApp(app) => { if matches!(click, Click::Left) { self.send(&format!("mediaapp {app}")); self.close_panel(); } }
             PanelHit::Pend(act) => { if matches!(click, Click::Left) { self.pend_click(act); } }
             PanelHit::Shelf(h) => self.shelf_click(h, click),
+            PanelHit::Clock(h) => { if matches!(click, Click::Left) { self.clock_click(h); } }
             PanelHit::Win(_) | PanelHit::WinClose(_) => { if matches!(click, Click::Left) { self.wins_click(hit); } }
         }
     }
@@ -2650,11 +2727,20 @@ impl Dock {
                 self.items[j].sig.clear(); // its own hover tile is repainted after the drag
             }
             self.lit = i;
+            unsafe { SetTimer(self.hwnd, T_SPRING, 650, None); }
         }
         i.is_some()
     }
+    /// A file held over an open app's icon: its window comes to the front, to be dropped inside it.
+    fn drop_spring(&mut self) {
+        let Some(Kind::App(key)) = self.lit.and_then(|i| self.items.get(i)).map(|it| it.kind.clone()) else { return };
+        let Some(win) = self.app(&key).and_then(|a| a.wins.first().copied()) else { return };
+        self.send(&format!("focus {win}"));
+        self.bounce_key(&key);
+    }
 
     pub fn drop_files(&mut self, x: f32, y: f32, files: Vec<String>) {
+        unsafe { let _ = KillTimer(self.hwnd, T_SPRING); }
         let Some(i) = self.drop_slot(x, y) else { return };
         match self.items[i].kind.clone() {
             Kind::Shelf => { self.shelf_add(files); self.bounce(i); }
@@ -2665,6 +2751,7 @@ impl Dock {
     }
 
     pub fn drop_leave(&mut self) {
+        unsafe { let _ = KillTimer(self.hwnd, T_SPRING); }
         if let Some(it) = self.lit.take().and_then(|j| self.items.get(j)) { let _ = it.hover.SetOpacity(0.0); }
         self.refresh();
     }
@@ -2686,7 +2773,7 @@ impl Dock {
     }
 
     pub fn shutdown(&mut self) {
-        if !self.notes.is_empty() { self.notes_save(); }
+        if !self.notes.is_empty() { self.notes_write(true); }
         taskbar_clickthrough(false);
         self.agent = None; // restores performance-mode settings
         if let Some((h, restore)) = self.zebar {
@@ -2715,6 +2802,7 @@ impl Dock {
         self.svg_cache.clear();
         for it in &mut self.items {
             it.sig.clear();
+            if let (Some(d), Ok(ch)) = (it.digits.take(), it.vis.Children()) { let _ = ch.Remove(&d.vis); }
             if let (Some(r), Ok(ch)) = (it.ring.take(), it.vis.Children()) { let _ = ch.Remove(&r.vis); } // made again at its new size
         }
         self.notes_redraw();

@@ -75,6 +75,8 @@ impl NowPlaying {
 #[derive(Clone, Debug)]
 pub enum Cmd {
     Refresh,
+    /// an app started or stopped having something to play
+    Sessions,
     Toggle,
     Next,
     Prev,
@@ -93,7 +95,7 @@ impl Media {
     pub fn start(report: impl Fn(Option<NowPlaying>) + Send + 'static) -> Media {
         let (tx, rx) = channel();
         let tx2 = tx.clone();
-        std::thread::spawn(move || {
+        crate::agent::spawn("media", move || {
             unsafe { let _ = RoInitialize(RO_INIT_MULTITHREADED); }
             let Ok(mgr) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().and_then(|op| op.get()) else { return };
             let poke = {
@@ -102,36 +104,47 @@ impl Media {
             };
             let p = poke.clone();
             let _ = mgr.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| { p(); Ok(()) }));
-            let mut hooked: Option<(GlobalSystemMediaTransportControlsSession, EventRegistrationToken, EventRegistrationToken)> = None;
+            let tx = tx2.clone();
+            let _ = mgr.SessionsChanged(&TypedEventHandler::new(move |_, _| { let _ = tx.send(Cmd::Sessions); Ok(()) }));
+            let mut hooked: Vec<(GlobalSystemMediaTransportControlsSession, EventRegistrationToken, EventRegistrationToken)> = vec![];
             let mut last: Option<Option<NowPlaying>> = None;
             let (mut watch, mut pick, mut seen, mut was) = (false, None::<String>, None::<Seen>, Vec::<String>::new());
-            let _ = tx2.send(Cmd::Refresh);
-            // every 2 s too: a session that isn't the current one sends us no events (Spotify behind a browser tab)
+            let mut next = Some(Cmd::Sessions);
+            // every session tells its own changes; the look every 20 s is for an app that forgets to (every 2 s it was the
+            // deck's largest idle cost). With the panel open its time is on show: every 2 s
             loop {
-                let cmd = match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+                let mut cmd = match next.take().map(Ok).unwrap_or_else(|| rx.recv_timeout(std::time::Duration::from_secs(if watch { 2 } else { 20 }))) {
                     Ok(c) => c,
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Cmd::Refresh,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Cmd::Sessions,
                     Err(_) => break,
                 };
+                // a new track says so three or four times in a row: one look for all
+                if matches!(cmd, Cmd::Refresh | Cmd::Sessions) {
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                    while next.is_none() {
+                        match rx.try_recv() { Ok(Cmd::Refresh) => {}, Ok(Cmd::Sessions) => cmd = Cmd::Sessions, Ok(c) => next = Some(c), Err(_) => break }
+                    }
+                }
                 match &cmd { Cmd::Watch(on) => watch = *on, Cmd::Pick(app) => pick = Some(app.clone()), _ => {} }
-                let all = sessions(&mgr);
+                if matches!(cmd, Cmd::Sessions) {
+                    let now = sessions(&mgr);
+                    if now.len() != hooked.len() || !now.iter().zip(&hooked).all(|(a, b)| *a == b.0) {
+                        for (h, a, b) in hooked.drain(..) {
+                            let _ = h.RemovePlaybackInfoChanged(a);
+                            let _ = h.RemoveMediaPropertiesChanged(b);
+                        }
+                        hooked = now.into_iter().map(|s| {
+                            let (p1, p2) = (poke.clone(), poke.clone());
+                            let a = s.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| { p1(); Ok(()) })).unwrap_or_default();
+                            let b = s.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| { p2(); Ok(()) })).unwrap_or_default();
+                            (s, a, b)
+                        }).collect();
+                    }
+                }
+                let all: Vec<_> = hooked.iter().map(|h| h.0.clone()).collect();
                 let picked = pick.as_ref().and_then(|p| all.iter().find(|s| app_of(s) == *p).cloned());
                 if picked.is_none() { pick = None; }
                 let session = picked.or_else(|| mgr.GetCurrentSession().ok());
-                // follow the current session: its track and playback events wake us
-                let same = matches!((&hooked, &session), (Some((h, ..)), Some(s)) if h == s);
-                if !same {
-                    if let Some((h, a, b)) = hooked.take() {
-                        let _ = h.RemovePlaybackInfoChanged(a);
-                        let _ = h.RemoveMediaPropertiesChanged(b);
-                    }
-                    if let Some(s) = &session {
-                        let (p1, p2) = (poke.clone(), poke.clone());
-                        let a = s.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| { p1(); Ok(()) })).unwrap_or_default();
-                        let b = s.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| { p2(); Ok(()) })).unwrap_or_default();
-                        hooked = Some((s.clone(), a, b));
-                    }
-                }
                 if let Some(s) = &session {
                     let op = match &cmd {
                         Cmd::Toggle => Some(s.TryTogglePlayPauseAsync()),

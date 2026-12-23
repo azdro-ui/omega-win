@@ -8,7 +8,7 @@ const R: f32 = 10.5;
 /// the shape starts where its top edge does: this far along it is the middle of the top
 const TOP: f32 = ((SIDE - LINE) / 2.0 - R) / (4.0 * (SIDE - LINE - 2.0 * R) + std::f32::consts::TAU * R);
 
-pub(super) struct Ring { pub vis: ShapeVisual, arc: CompositionRoundedRectangleGeometry, line: CompositionSpriteShape, busy: bool }
+pub(super) struct Ring { pub vis: ShapeVisual, arc: CompositionRoundedRectangleGeometry, line: CompositionSpriteShape, busy: bool, /** it was going well, and past the start */ pub done: bool }
 
 impl Ring {
     pub fn new(c: &Compositor, s: f32) -> Result<Ring> {
@@ -31,7 +31,21 @@ impl Ring {
         let (arc, line) = shape(BLUE)?;
         arc.SetTrimEnd(0.0)?;
         arc.SetTrimOffset(TOP)?;
-        Ok(Ring { vis, arc, line, busy: false })
+        Ok(Ring { vis, arc, line, busy: false, done: false })
+    }
+
+    /// The app took its progress away with the work done: the ring closes, green, and lets go outwards.
+    pub fn finish(&self, c: &Compositor, s: f32) -> Result<()> {
+        self.line.SetStrokeBrush(&c.CreateColorBrushWithColor(gfx::GREEN.ui())?)?;
+        fade(c, &self.arc, h!("TrimEnd"), 1.0, 220)?;
+        self.vis.SetCenterPoint(v3(SIDE * s / 2.0, SIDE * s / 2.0))?;
+        for (prop, from, to) in [(h!("Opacity"), 1.0, 0.0), (h!("Scale.X"), 1.0, 1.35), (h!("Scale.Y"), 1.0, 1.35)] {
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            for (at, v) in [(0.0, from), (0.45, from), (1.0, to)] { a.InsertKeyFrame(at, v)?; }
+            a.SetDuration(ms(760))?;
+            self.vis.StartAnimation(prop, &a)?;
+        }
+        Ok(())
     }
 
     /// `dur` ms to the new length
@@ -39,6 +53,9 @@ impl Ring {
         let col = match p.state { State::Error => gfx::RED, State::Paused => gfx::AMBER, _ => BLUE };
         self.line.SetStrokeBrush(&c.CreateColorBrushWithColor(col.ui())?)?;
         let busy = p.state == State::Busy;
+        // shortcut: Windows never says "finished": taken away while going well, from 60% on, counts as it (one cancelled
+        // there would too)
+        self.done = p.state == State::Normal && p.pct >= 60;
         if busy != self.busy {
             self.busy = busy;
             let trim = h!("TrimOffset");

@@ -32,7 +32,7 @@ pub struct Tray;
 impl Tray {
     /// `report` gets every icon change, on the tray thread.
     pub fn start(report: impl Fn(TrayMsg) + Send + 'static) -> Tray {
-        std::thread::spawn(move || {
+        crate::agent::spawn("tray", move || {
             let Ok(mut tray) = Systray::new() else { crate::log("tray: no tray spy"); return };
             while let Some(e) = tray.events_blocking() {
                 match e {

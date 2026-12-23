@@ -9,7 +9,9 @@
 //! the whole Omega, or only the deck (the dock, and Claude in it if wanted: no memory engine, Console, GPU, visual or Turbo).
 //! The installed copy registers itself in Windows' installed apps, where it uninstalls with --uninstall.
 //!   omega-setup.exe              install
-//!   omega-setup.exe --uninstall  uninstall
+//!   omega-setup.exe --uninstall  uninstall (with --quiet: no window, what Windows asks when it uninstalls silently)
+//!   omega-setup.exe --register [repository]  only the entry in Windows' installed apps, for an Omega put on by the
+//!                                repository's scripts; its original-settings backups come along, the uninstaller needs them
 //!   omega-setup.exe --update     no window: reinstall what this PC has (started by the RAM engine's updater)
 //!   --demo                       the whole experience (either one), nothing changed
 //!   --port N                     serve on that port without opening a window
@@ -110,8 +112,16 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--admin") { std::process::exit(admin_main(&args[1..])); }
     if args.iter().any(|a| a == "--update") { std::process::exit(update_main()); }
+    if args.first().map(String::as_str) == Some("--register") { std::process::exit(register_main(args.get(1).map(Path::new))); }
     DEMO.store(args.iter().any(|a| a == "--demo"), Relaxed);
     UNINSTALL.store(args.iter().any(|a| a == "--uninstall"), Relaxed);
+    if UNINSTALL.load(Relaxed) && args.iter().any(|a| a == "--quiet") {
+        begin(uninstall_steps(false, false));
+        uninstall(false, false);
+        let bad = st().steps.iter().any(|s| s.2 != "done");
+        leave();
+        std::process::exit(bad as i32);
+    }
     TOKEN.get_or_init(token);
     // --port N: a fixed port and no window (for previewing the page in a browser)
     let fixed = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<u16>().ok());
@@ -128,6 +138,9 @@ fn main() {
         // the window was closed (the page pings every 3 s): leave, unless something is being installed
         if seen.elapsed() > Duration::from_secs(45) && !st().running { break; }
     }
+    leave();
+}
+fn leave() {
     if REMOVE_APPDIR.load(Relaxed) {
         // this program runs from that folder: a detached cmd deletes it a few seconds after we're gone
         let cmd = format!("ping -n 5 127.0.0.1 >nul & rd /s /q \"{}\"", appdir().display());
@@ -449,11 +462,33 @@ fn update_main() -> i32 {
 fn prepare(dir: &Path) -> Result<(), String> {
     write_payload(dir)?;
     backup_taskbar(dir);
+    list_in_windows(dir)
+}
+/// `--register`: no installed.json, so the updater doesn't put a release over what the repository's scripts installed
+fn register_main(repo: Option<&Path>) -> i32 {
+    let dir = appdir();
+    let kept = repo.map_or(Ok(()), |r| keep_backups(&r.join("backup"), &dir.join("backup")));
+    match kept.and_then(|_| prepare(&dir)) { Ok(()) => 0, Err(e) => { let _ = std::fs::write(dir.join("register.log"), e); 1 } }
+}
+/// the settings saved before the Omega changed them: what isn't in `to` yet (never over an older copy)
+fn keep_backups(from: &Path, to: &Path) -> Result<(), String> {
+    if !from.is_dir() { return Ok(()); }
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for e in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+        let new = to.join(e.file_name());
+        if e.path().is_file() && !new.exists() { std::fs::copy(e.path(), new).map_err(|e| format!("backup: {e}"))?; }
+    }
+    Ok(())
+}
+/// This program next to the payload, and the entry in Windows' installed apps (Settings, Control Panel, winget).
+fn list_in_windows(dir: &Path) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let installed = dir.join("omega-setup.exe");
     if !same_file(&me, &installed) { std::fs::copy(&me, &installed).map_err(|e| format!("omega-setup.exe: {e}"))?; }
     let size_kb = (PAYLOAD.iter().map(|(_, b)| b.len()).sum::<usize>() + std::fs::metadata(&me).map(|m| m.len() as usize).unwrap_or(0)) / 1024;
     let uninstall = format!("\"{}\" --uninstall", installed.display());
+    let quiet = format!("{uninstall} --quiet");
+    let day = today();
     for (name, ty, value) in [
         ("DisplayName", "REG_SZ", "Omega-Win".to_string()),
         ("DisplayVersion", "REG_SZ", VERSION.to_string()),
@@ -461,6 +496,9 @@ fn prepare(dir: &Path) -> Result<(), String> {
         ("DisplayIcon", "REG_SZ", dir.join("omega.ico").display().to_string()),
         ("InstallLocation", "REG_SZ", dir.display().to_string()),
         ("UninstallString", "REG_SZ", uninstall),
+        ("QuietUninstallString", "REG_SZ", quiet),
+        ("InstallDate", "REG_SZ", day),
+        ("URLInfoAbout", "REG_SZ", "https://github.com/azdro-ui/omega-win".to_string()),
         ("EstimatedSize", "REG_DWORD", size_kb.to_string()),
         ("NoModify", "REG_DWORD", "1".to_string()),
         ("NoRepair", "REG_DWORD", "1".to_string()),
@@ -469,6 +507,14 @@ fn prepare(dir: &Path) -> Result<(), String> {
         run("reg.exe", &args.map(OsStr::new))?;
     }
     Ok(())
+}
+/// "20261223", as Windows wants it
+fn today() -> String {
+    #[link(name = "kernel32")]
+    unsafe extern "system" { fn GetLocalTime(t: *mut [u16; 8]); }
+    let mut t = [0u16; 8];
+    unsafe { GetLocalTime(&mut t) };
+    format!("{:04}{:02}{:02}", t[0], t[1], t[3])
 }
 /// The taskbar's pinned apps as they were before the Omega: the dock reads and edits the same pin folder, and Windows
 /// keeps its own list (order, which pins are live) in the Taskband key. Saved once, on the first install; put back by
@@ -502,12 +548,15 @@ fn same_file(a: &Path, b: &Path) -> bool {
 fn start_uninstall(body: &str) -> String {
     let v: Value = serde_json::from_str(body).unwrap_or_default();
     let (tools, purge) = (v["tools"].as_bool().unwrap_or(false), v["purge"].as_bool().unwrap_or(false));
-    let mut steps = vec![("hooks", "Claude no dock"), ("system", "Dock, memória, placa de vídeo, visual e barra de tarefas")];
-    if tools { steps.push(("tools", "Ferramentas que vieram com o Omega")); }
-    steps.push(("files", if purge { "Arquivos e preferências" } else { "Arquivos do Omega" }));
-    if !begin(steps) { return "{\"ok\":false}".into(); }
+    if !begin(uninstall_steps(tools, purge)) { return "{\"ok\":false}".into(); }
     std::thread::spawn(move || uninstall(tools, purge));
     "{\"ok\":true}".into()
+}
+fn uninstall_steps(tools: bool, purge: bool) -> Vec<(&'static str, &'static str)> {
+    let mut steps = vec![("system", "Dock, memória, placa de vídeo, visual e barra de tarefas"), ("hooks", "Claude no dock")];
+    if tools { steps.push(("tools", "Ferramentas que vieram com o Omega")); }
+    steps.push(("files", if purge { "Arquivos e preferências" } else { "Arquivos do Omega" }));
+    steps
 }
 fn uninstall(tools: bool, purge: bool) {
     let demo = DEMO.load(Relaxed);
@@ -517,7 +566,6 @@ fn uninstall(tools: bool, purge: bool) {
         if let Err(e) = &r { log(&format!("{id}: {e}")); }
         set(id, if r.is_ok() { "done" } else { "error" });
     };
-    step("hooks", &|| if demo { pause(1400); Ok(()) } else { claude_unhooks() });
     // everything that was installed, reverted by the project's own script, elevated once (it also restarts Explorer).
     // shortcut: run elevated, its HKCU is the user's only when the admin is the same account (the usual setup); with a
     // separate admin account the dark mode/accent values would need a second, non-elevated pass
@@ -527,6 +575,16 @@ fn uninstall(tools: bool, purge: bool) {
     let ok = if demo { st().uac = true; pause(2200); st().uac = false; true }
         else { elevated(&appdir(), &[if tools { "uninstall-tools" } else { "uninstall" }]).first().is_some_and(|r| r.1) };
     set("system", if ok { "done" } else { "error" });
+    if !ok {
+        // the permission refused, or the revert failed: the Omega is still on. Nothing of it is deleted and it stays in
+        // Windows' list, so it can be uninstalled again (it used to vanish from there, still installed)
+        log("Nada foi apagado: o Omega continua instalado e na lista de aplicativos do Windows. Tente de novo e aceite o pedido de permissão.");
+        let rest: Vec<String> = st().steps.iter().filter(|s| s.2 == "pending").map(|s| s.0.clone()).collect();
+        for id in rest { set(&id, "error"); }
+        finish();
+        return;
+    }
+    step("hooks", &|| if demo { pause(1400); Ok(()) } else { claude_unhooks() });
     if tools {
         step("tools", &|| {
             if demo { pause(1200); return Ok(()); }
@@ -545,7 +603,7 @@ fn uninstall(tools: bool, purge: bool) {
             }
         }
         let _ = run("reg.exe", &["delete".as_ref(), UNINSTALL_KEY.as_ref(), "/f".as_ref()]);
-        REMOVE_APPDIR.store(ok, Relaxed); // keep the folder (and its backups) if the revert itself failed
+        REMOVE_APPDIR.store(true, Relaxed);
         Ok(())
     });
     finish();
@@ -615,6 +673,18 @@ mod tests {
         without_hooks(&mut v);
         assert_eq!(v["model"], "x");
         assert_eq!(v["hooks"], json!({ "Stop": [{ "hooks": [{ "type": "command", "command": "other" }] }] }), "only the user's own hook is left");
+    }
+    #[test]
+    fn the_first_backups_are_never_replaced() {
+        let d = std::env::temp_dir().join(format!("omega-setup-{}", std::process::id()));
+        let (from, to) = (d.join("repo"), d.join("app"));
+        for p in [&from, &to] { std::fs::create_dir_all(p).unwrap(); }
+        for (p, t) in [(from.join("a.reg"), "novo"), (from.join("b.reg"), "b"), (to.join("a.reg"), "original")] { std::fs::write(p, t).unwrap(); }
+        keep_backups(&from, &to).unwrap();
+        assert_eq!([std::fs::read_to_string(to.join("a.reg")).unwrap(), std::fs::read_to_string(to.join("b.reg")).unwrap()], ["original", "b"]);
+        assert!(keep_backups(&d.join("nada"), &to).is_ok());
+        std::fs::remove_dir_all(d).unwrap();
+        assert!(today().len() == 8 && today().starts_with("20"));
     }
     #[test]
     fn quiz_answers_go_into_the_panel_settings() {

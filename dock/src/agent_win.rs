@@ -23,7 +23,7 @@ use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersio
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
-use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::PropertiesSystem::*;
 use windows::Win32::UI::Shell::*;
@@ -338,7 +338,13 @@ pub struct Pin { pub key: String, pub name: String, pub lnk: String, pub target:
 #[derive(Clone, Debug, Default)]
 pub struct AppRef { pub key: String, pub exe: Option<String>, pub aumid: Option<String>, pub pin_lnk: Option<String>, pub wins: Vec<i64> }
 #[derive(Default)]
-struct State { pins: Vec<Pin>, refs: HashMap<String, AppRef>, known: HashSet<i64> }
+struct State {
+    pins: Vec<Pin>,
+    refs: HashMap<String, AppRef>,
+    known: HashSet<i64>,
+    /// windows whose app is named, or drawn, by the window itself: only their title changes are worth a rescan
+    titled: HashSet<i64>,
+}
 static ST: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
 fn st() -> MutexGuard<'static, State> { ST.lock().unwrap_or_else(|e| e.into_inner()) }
 fn app_ref(key: &str) -> Option<AppRef> { st().refs.get(key).cloned() }
@@ -385,7 +391,7 @@ fn ordered(mut list: Vec<Pin>, order: &[String]) -> Vec<Pin> {
 }
 fn read_order() -> Vec<String> { std::fs::read_to_string(order_file()).map(|s| s.lines().map(str::to_string).collect()).unwrap_or_default() }
 
-struct RunApp { key: String, name: String, icon: String, exe: String, aumid: Option<String>, wins: Vec<i64> }
+struct RunApp { key: String, name: String, icon: String, exe: String, aumid: Option<String>, wins: Vec<i64>, titled: bool }
 #[derive(Default)]
 struct Caches { names: HashMap<String, String>, shell: HashMap<String, Option<String>>, pkg: HashMap<u32, Option<String>> }
 impl Caches {
@@ -431,8 +437,10 @@ fn list_apps(pins: &[Pin], c: &mut Caches) -> (Vec<RunApp>, Option<String>) {
                 let shell = aumid.as_ref().map(|a| format!("shell:AppsFolder\\{a}"));
                 // a browser's app window (own AUMID the shell doesn't know): named by its page, not "Microsoft Edge"
                 let web_app = aumid.is_some() && ["msedge", "chrome", "brave", "vivaldi", "opera"].contains(&stem(&exe).as_str());
-                let name = shell.as_ref().and_then(|s| c.shell_name(s)).unwrap_or_else(|| if web_app { title.clone() } else { c.app_name(&exe) });
-                apps.push(RunApp { key, name, icon: shell.unwrap_or_else(|| exe.clone()), exe, aumid, wins: vec![hv(h)] });
+                let known = shell.as_ref().and_then(|s| c.shell_name(s));
+                let titled = web_app && known.is_none();
+                let name = known.unwrap_or_else(|| if titled { title.clone() } else { c.app_name(&exe) });
+                apps.push(RunApp { key, name, icon: shell.unwrap_or_else(|| exe.clone()), exe, aumid, wins: vec![hv(h)], titled });
             }
         }
         true
@@ -504,6 +512,7 @@ fn apps_loop() {
             let Some(i) = a.wins.first().and_then(|&h| window_icon(hw(h))) else { continue };
             if win_icons.get(&a.key) != Some(&i) { say(Msg::Icon { key: a.key.clone(), w: i.w, h: i.h, px: i.px.clone() }); win_icons.insert(a.key.clone(), i); }
         }
+        st().titled = run.iter().filter(|a| a.titled || matches!(icons.get(&a.key), Some(None))).flat_map(|a| a.wins.iter().copied()).collect();
         if RESEND_APPS.swap(false, Relaxed) {
             last = None;
             for (k, i) in icons.iter().filter_map(|(k, i)| Some((k, i.as_ref()?))).chain(win_icons.iter()) { say(Msg::Icon { key: k.clone(), w: i.w, h: i.h, px: i.px.clone() }); }
@@ -917,7 +926,7 @@ fn chrome_loop() {
         let (maxed, fs) = (maximized_foreground() && !omega_page_in_front() && !shell_ui(unsafe { GetForegroundWindow() }), fullscreen());
         FULLSCREEN.store(fs, Relaxed);
         if last.map(|l| l.0) != Some(maxed) { say(Msg::Chrome { maxed }); }
-        if last.map(|l| l.1) != Some(fs) { say(Msg::Fullscreen(fs)); }
+        if last.map(|l| l.1) != Some(fs) { say(Msg::Fullscreen(fs)); crate::agent::poke(); }
         last = Some((maxed, fs));
         // after a window event (a burst is taken 30 ms apart), or once a second as a safety net
         if CHROME_WAKE.wait(1000) { std::thread::sleep(Duration::from_millis(30)); }
@@ -967,6 +976,10 @@ fn turbo_for_front() {
     if let Ok(c) = child { *t = Some((h.0 as isize, c)); }
 }
 
+impl PerfState {
+    /// a game has just left the front: the desktop comes back in a moment
+    pub fn settling(&self) -> bool { self.off_since.is_some() }
+}
 pub fn perf_tick(p: &mut PerfState) {
     if game_in_front() {
         turbo_for_front();
@@ -1080,6 +1093,29 @@ pub fn start() {
 static SHELLHOOK: AtomicU32 = AtomicU32::new(0);
 static KB_HOOK: AtomicIsize = AtomicIsize::new(0);
 const T_HOOKS: usize = 1;
+/// posted to the hooks' window: the window in front changed
+const WM_FRONT: u32 = WM_APP + 1;
+static HOOK_WND: AtomicIsize = AtomicIsize::new(0);
+
+/// Window moves are heard only from the shell (its taskbar sliding up) and the app in front. From everyone, they also
+/// brought every step of the mouse and of every animation on screen; a window moved by an app behind waits for
+/// chrome_loop's look, once a second.
+fn hear_moves() {
+    static HEARD: Mutex<[(u32, isize); 2]> = Mutex::new([(0, 0); 2]);
+    let Ok(mut heard) = HEARD.lock() else { return };
+    let me = std::process::id();
+    let shell = pid_of(unsafe { GetShellWindow() });
+    let front = pid_of(unsafe { GetForegroundWindow() });
+    for (slot, pid) in heard.iter_mut().zip([shell, if front == shell { 0 } else { front }]) {
+        let pid = if pid == me { 0 } else { pid }; // 0 would be every process: no hook then
+        if slot.0 == pid { continue; }
+        unsafe {
+            if slot.1 != 0 { let _ = UnhookWinEvent(HWINEVENTHOOK(slot.1 as _)); }
+            slot.1 = if pid == 0 { 0 } else { SetWinEventHook(0x800B, 0x800B, None, Some(win_event), pid, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS).0 as isize };
+        }
+        slot.0 = pid;
+    }
+}
 
 /// window events instead of polling: show / uncloak / foreground / restore / move-end can bring a new window in; anything
 /// else (destroy, hide, rename, move, cloak, minimize) only matters for a window the dock already lists
@@ -1088,15 +1124,22 @@ unsafe extern "system" fn win_event(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32
     // Start (the dock's own button or the Win key) brings the auto-hidden taskbar up above every topmost window: the dock
     // goes back above it. The C# agent did this ("raise"); the Rust port had lost it and the dock looked frozen under the
     // taskbar until the cursor left the bottom edge (2026-12-08)
+    if ev == 0x3 {
+        unsafe { let _ = PostMessageW(hw(HOOK_WND.load(Relaxed) as i64), WM_FRONT, WPARAM(0), LPARAM(0)); }
+        crate::agent::poke();
+    }
     if ev == 0x3 && matches!(class_of(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow") { crate::post(crate::dock::WM_RAISE); }
     // ...and while the auto-hidden taskbar slides up or shows (it rises over every topmost window): its 54 px, invisible,
     // sat on the dock's icons, and a click only landed above them (2026-12-10)
-    if matches!(ev, 0x800B | 0x8002) && matches!(class_of(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") { crate::post(crate::dock::WM_RAISE); }
+    if matches!(ev, 0x800B | 0x8002) && matches!(class_of(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") { crate::post(crate::dock::WM_RAISE); crate::systray::on_top(); }
     let may_add = matches!(ev, 0x8002 | 0x8018 | 0x0003 | 0x0017 | 0x000B);
     if may_add {
         if ev >= 0x8000 && unsafe { GetAncestor(h, GA_ROOT) } != h { return; }
-    } else if !st().known.contains(&hv(h)) {
-        return;
+        // a tooltip, a menu, a drop-down: never on the dock, and they come by the dozen
+        if ev >= 0x8000 && ex_style(h) & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 { return; }
+    } else {
+        let s = st();
+        if !(if ev == 0x800C { &s.titled } else { &s.known }).contains(&hv(h)) { return; }
     }
     if ev != 0x800B { APPS_WAKE.set(); } // a move doesn't change the app list
     if ev != 0x800C { CHROME_WAKE.set(); } // a title doesn't move anything
@@ -1150,8 +1193,10 @@ unsafe extern "system" fn hook_wnd(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     }
     match msg {
         // a device came or went: batteries are re-read 2 s later (a headset brings many interfaces at once)
-        WM_DEVICECHANGE if wp.0 == 0x8000 || wp.0 == 0x8004 => { DEV_DUE.store(now_ms() + 2000, Relaxed); LRESULT(1) }
+        WM_DEVICECHANGE if wp.0 == 0x8000 || wp.0 == 0x8004 => { DEV_DUE.store(now_ms() + 2000, Relaxed); crate::agent::poke(); LRESULT(1) }
+        WM_FRONT => { hear_moves(); LRESULT(0) }
         WM_TIMER if wp.0 == T_HOOKS => {
+            hear_moves(); // Explorer restarted: another process
             // a game in front: no keyboard hook at all (anti-cheat safety)
             let want = !GAME.load(Relaxed) && (crate::settings::flag("/dock/win_numbers", true) || crate::settings::flag("/dock/win_start", true));
             let cur = KB_HOOK.load(Relaxed);
@@ -1177,16 +1222,18 @@ fn ui_loop() {
         RegisterClassW(&wc);
         // a hidden top-level window: the shell hook needs one (a message-only window gets no shell messages)
         let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("OmegaAgentHook"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, HINSTANCE(inst.0), None) else { return };
+        HOOK_WND.store(h.0 as isize, Relaxed);
         SHELLHOOK.store(RegisterWindowMessageW(w!("SHELLHOOK")), Relaxed);
         let _ = RegisterShellHookWindow(h);
         // DEV_BROADCAST_DEVICEINTERFACE: size 32, DBT_DEVTYP_DEVICEINTERFACE (5); every interface class
         let filter: [u32; 8] = [32, 5, 0, 0, 0, 0, 0, 0];
         let _ = RegisterDeviceNotificationW(HANDLE(h.0), filter.as_ptr() as _, REGISTER_NOTIFICATION_FLAGS(4));
         SetTimer(h, T_HOOKS, 1000, None);
-        // foreground · move/size end · minimize · destroy/show/hide · location/name · cloak/uncloak
-        for (a, b) in [(0x3, 0x3), (0xA, 0xB), (0x16, 0x17), (0x8001, 0x8003), (0x800B, 0x800C), (0x8017, 0x8018)] {
+        // foreground · move/size end · minimize · destroy/show/hide · name · cloak/uncloak (and moves: hear_moves)
+        for (a, b) in [(0x3, 0x3), (0xA, 0xB), (0x16, 0x17), (0x8001, 0x8003), (0x800C, 0x800C), (0x8017, 0x8018)] {
             SetWinEventHook(a, b, None, Some(win_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
+        hear_moves();
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&m);
@@ -1243,7 +1290,7 @@ mod tests {
     #[test]
     fn merge_like_tray_js() {
         let pins = vec![Pin { key: "opera".into(), name: "Opera".into(), lnk: "o.lnk".into(), target: None }, Pin { key: "chrome".into(), name: "Chrome".into(), lnk: "c.lnk".into(), target: None }];
-        let r = |k: &str, w: Vec<i64>| RunApp { key: k.into(), name: format!("{k}!"), icon: String::new(), exe: String::new(), aumid: None, wins: w };
+        let r = |k: &str, w: Vec<i64>| RunApp { key: k.into(), name: format!("{k}!"), icon: String::new(), exe: String::new(), aumid: None, wins: w, titled: false };
         let a = merge(&pins, &[r("chrome", vec![1234, 99]), r("code", vec![55])], Some("chrome"));
         assert_eq!(a.len(), 3);
         assert_eq!((a[0].key.as_str(), a[0].pin, a[0].wins.len(), a[0].active), ("opera", Some(0), 0, false));

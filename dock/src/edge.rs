@@ -111,7 +111,7 @@ pub fn start(tx: Sender<Msg>, wake: fn()) {
     *SINK.lock().unwrap() = Some((tx, wake));
     refresh_monitors();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || unsafe {
+    crate::agent::spawn("edge", move || unsafe {
         let mut m = MSG::default();
         let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);   // creates this thread's queue before anyone posts to it
         THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);

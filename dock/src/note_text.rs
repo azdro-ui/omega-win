@@ -1,4 +1,6 @@
-//! A note's text, apart from its window (notes.rs): lists, styles, links, and what the keys turn it into.
+//! A note's text, apart from its window (notes.rs): lists, styles, links, reminders, sums, and what the keys turn it into.
+use crate::answers::{calc, number};
+use crate::when;
 
 /// One UTF-16 unit and how it is written (BOLD | ITALIC | UNDER | MARK): cutting and joining text carries the style.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -12,6 +14,9 @@ pub const MARK: u8 = 8;
 pub const BOX: u16 = 0x2610; // ☐
 pub const TICK: u16 = 0x2611; // ☑
 pub const DOT: u16 = 0x2022; // •
+/// a reminder waiting ("⏰ 23/12 14:32"), and one that has rung
+pub const BELL: u16 = 0x23F0;
+pub const RUNG: u16 = 0x2713; // ✓
 const NL: Ch = Ch(10, 0);
 const SP: Ch = Ch(32, 0);
 /// one step of indentation, in spaces
@@ -148,12 +153,109 @@ pub fn sweep(t: &[Ch]) -> Vec<Ch> {
 pub fn count(t: &[Ch]) -> (usize, usize) {
     t.split(|c| c.0 == 10).filter_map(|l| item(l, 0)).fold((0, 0), |(d, n), it| match it.kind { Kind::Tick => (d + 1, n + 1), Kind::Box => (d, n + 1), _ => (d, n) })
 }
-/// the first line that says something, without its list mark
-pub fn title(t: &[Ch]) -> String {
-    t.split(|c| c.0 == 10).map(|l| string(&l[item(l, 0).map_or(0, |it| it.text)..]).trim().to_owned()).find(|l| !l.is_empty()).unwrap_or_else(|| "Nota vazia".into())
+/// what a line says, without its list mark and its reminders
+pub fn says(l: &[Ch]) -> String {
+    let mut v = l.to_vec();
+    for b in bells(l, 0).iter().rev() { v.drain(b.at..b.end); }
+    string(&v[item(&v, 0).map_or(0, |it| it.text)..]).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+/// the first line that says something
+pub fn title(t: &[Ch]) -> String { t.split(|c| c.0 == 10).map(says).find(|l| !l.is_empty()).unwrap_or_else(|| "Nota vazia".into()) }
+
+// ---------- reminders: they live in the text, so they are moved, copied and deleted with it ----------
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Bell { pub at: usize, pub end: usize, pub when: i64, pub rung: bool }
+pub fn bells(t: &[Ch], now: i64) -> Vec<Bell> {
+    let word = |i: usize| i + t[i.min(t.len())..].iter().take(12).take_while(|&&c| !is_space(c)).count();
+    t.iter().enumerate().filter(|(_, c)| matches!(c.0, BELL | RUNG)).filter_map(|(at, c)| {
+        let (d, h) = (at + 2, word(at + 2) + 1);
+        let end = word(h);
+        if end > t.len() || end <= h || t.get(at + 1).is_none_or(|c| c.0 != 32) { return None; }
+        Some(Bell { at, end, when: when::read(&string(&t[d..h - 1]), &string(&t[h..end]), now)?, rung: c.0 == RUNG })
+    }).collect()
+}
+fn bell(at: i64, now: i64) -> Vec<Ch> { units(&format!("\u{23F0} {}", when::stamp(at, now))) }
+
+/// "@amanhã 9h" just before the caret (`at`) becomes a reminder; `done`: no hour is coming any more (Enter).
+pub fn remind(t: &[Ch], at: usize, now: i64, done: bool) -> Option<(Vec<Ch>, usize)> {
+    let st = line_of(t, at).0;
+    let a = st + t[st..at].iter().rposition(|c| c.0 == 64)?;
+    if a > st && !is_space(t[a - 1]) { return None; } // an e-mail's
+    let said = string(&t[a + 1..at]);
+    if said.starts_with(' ') { return None; }
+    let (when, used) = when::parse(&said.split_whitespace().take(4).collect::<Vec<_>>(), now, done)?;
+    let mut end = a + 1;
+    for k in 0..used { if k > 0 { while is_space(t[end]) { end += 1; } } while end < at && !is_space(t[end]) { end += 1; } }
+    let new = bell(when, now);
+    let to = a + new.len() + (at - end);
+    let mut v = t.to_vec();
+    v.splice(a..end, new);
+    Some((v, to))
+}
+/// The bell's button: a reminder at the end of the caret's line, in place of the one waiting there.
+pub fn set_bell(t: &[Ch], at: usize, when: i64, now: i64) -> (Vec<Ch>, usize) {
+    let (st, en) = line_of(t, at);
+    let mut v = t.to_vec();
+    let old = bells(&t[st..en], now).into_iter().find(|b| !b.rung).map(|b| (st + b.at, st + b.end));
+    let (a, b) = old.unwrap_or((en, en));
+    let mut new = bell(when, now);
+    if a > st && !is_space(t[a - 1]) { new.insert(0, SP); }
+    let to = a + new.len();
+    v.splice(a..b, new);
+    (v, to)
+}
+/// The reminders due by `now` are marked as rung; (what each line says, when it was for). A ticked line's goes quietly.
+pub fn ring(t: &mut [Ch], now: i64) -> Vec<(String, i64)> {
+    let mut out = vec![];
+    for b in bells(t, now).into_iter().filter(|b| !b.rung && b.when <= now) {
+        let (st, en) = line_of(t, b.at);
+        t[b.at].0 = RUNG;
+        if item(t, st).is_none_or(|it| it.kind != Kind::Tick) { out.push((says(&t[st..en]), b.when)); }
+    }
+    out
 }
 
-/// web addresses: (start, end)
+// ---------- sums ----------
+
+/// An "=" just typed before `at`: the answer goes after it. "3 * 12,50 =", or "total =" for the numbers that end the
+/// lines above, up to an empty one.
+pub fn sum(t: &[Ch], at: usize) -> Option<(Vec<Ch>, usize)> {
+    let st = line_of(t, at).0;
+    let from = item(t, st).map_or(st, |it| it.text);
+    if from + 1 >= at { return None; }
+    let said = string(&t[from..at - 1]);
+    let said = said.trim_end();
+    let last = said.rsplit(' ').next()?.to_lowercase();
+    let answer = if matches!(last.as_str(), "total" | "soma") { total(&t[..st])? } else {
+        // the longest end of the line that is a sum; two numbers side by side aren't one number
+        let starts = std::iter::once(0).chain(said.match_indices(' ').map(|(i, _)| i + 1));
+        let apart = |s: &str| { let b: Vec<char> = s.chars().collect(); b.windows(3).any(|w| w[1] == ' ' && w[0].is_ascii_digit() && w[2].is_ascii_digit()) };
+        number(starts.map(|i| &said[i..]).filter(|s| !apart(s)).find_map(calc)?, true)
+    };
+    let mut new = units(&format!(" {answer}"));
+    if t.get(at).is_some_and(|&c| !is_space(c)) { new.push(SP); }
+    let to = at + new.len();
+    let mut v = t.to_vec();
+    v.splice(at..at, new);
+    Some((v, to))
+}
+fn total(above: &[Ch]) -> Option<String> {
+    let lines: Vec<String> = above.split(|c| c.0 == 10).map(says).collect();
+    let end = lines.len().checked_sub(1)?; // what follows the last line end is the total's own line
+    let (mut all, mut n, mut cents) = (0.0, 0, false);
+    for l in lines[..end].iter().rev().take_while(|l| !l.is_empty()) {
+        let word = l.rsplit(' ').next().unwrap_or("").trim_start_matches("R$");
+        let Some(v) = word.starts_with(|c: char| c == '-' || c.is_ascii_digit()).then(|| calc(&format!("{word}+0"))).flatten() else { continue };
+        (all, n, cents) = (all + v, n + 1, cents || word.contains(','));
+    }
+    if n == 0 { return None; }
+    let s = number((all * 100.0).round() / 100.0, true);
+    Some(match s.split_once(',') { Some((_, d)) if cents && d.len() == 1 => s + "0", None if cents => s + ",00", _ => s })
+}
+
+/// web addresses, e-mails and paths: (start, end)
+/// shortcut: a path ends at its first space, take quoted ones whole if anyone writes them
 pub fn links(t: &[Ch]) -> Vec<(usize, usize)> {
     let mut v = vec![];
     let mut i = 0;
@@ -166,11 +268,22 @@ pub fn links(t: &[Ch]) -> Vec<(usize, usize)> {
         let b = end - word.iter().rev().take_while(|c| trim(c, ".,;:!?)>\"'")).count();
         if a < b {
             let w = string(&t[a..b]).to_lowercase();
-            if ["http://", "https://", "www."].iter().any(|p| w.len() > p.len() + 2 && w.starts_with(p)) { v.push((a, b)); }
+            let web = ["http://", "https://", "www."].iter().any(|p| w.len() > p.len() + 2 && w.starts_with(p));
+            if web || is_path(&w) || is_mail(&w) { v.push((a, b)); }
         }
         i = end;
     }
     v
+}
+fn is_path(w: &str) -> bool { let b = w.as_bytes(); b.len() > 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\" && !w.contains(['"', '<', '>', '|', '*', '?']) }
+fn is_mail(w: &str) -> bool {
+    let safe = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "._-+".contains(c));
+    w.split_once('@').is_some_and(|(who, at)| safe(who) && safe(at) && at.split('.').count() > 1 && at.split('.').all(|p| !p.is_empty()))
+}
+/// What a click on one asks the agent for: a path is shown in its folder, never run.
+pub fn open(w: &str) -> String {
+    let l = w.to_lowercase();
+    if is_path(&l) { format!("showfile {w}") } else if is_mail(&l) { format!("shellopen mailto:{w}") } else if l.starts_with("www.") { format!("shellopen https://{w}") } else { format!("shellopen {w}") }
 }
 
 /// The styled stretches: (start, length, style); what is plain is left out.
@@ -274,6 +387,44 @@ mod tests {
         let l: Vec<String> = links(&t).iter().map(|&(a, b)| string(&t[a..b])).collect();
         assert_eq!(l, ["https://a.com/x?y=1", "www.b.com"]);
         assert_eq!((title(&u("\n  ☐ pão\nx")).as_str(), title(&[]).as_str()), ("pão", "Nota vazia"));
+        let t = u("a@b.com, C:\\x\\y.txt @15:30 a@b x@.com c:\\ joao.s+1@mail.com.br");
+        let l: Vec<String> = links(&t).iter().map(|&(a, b)| string(&t[a..b])).collect();
+        assert_eq!(l, ["a@b.com", "C:\\x\\y.txt", "joao.s+1@mail.com.br"]);
+        assert_eq!([open("a@b.com"), open("WWW.b.com"), open("C:\\x\\y.exe")], ["shellopen mailto:a@b.com", "shellopen https://WWW.b.com", "showfile C:\\x\\y.exe"]);
+    }
+    // Wednesday, 23/12/2026, 14:32
+    fn now() -> i64 { when::at(when::days(2026, 12, 23), 14, 32) }
+    #[test]
+    fn reminders_are_written_and_ring() {
+        let f = |s: &str, done| { let t = u(s); remind(&t, t.len(), now(), done).map(|(v, p)| (string(&v), p)) };
+        assert_eq!(f("ligar @15:30 ", false), Some(("ligar ⏰ 23/12 15:30 ".into(), 20)));
+        assert_eq!(f("x\n☐ pagar @amanhã às 9h ", false), Some(("x\n☐ pagar ⏰ 24/12 09:00 ".into(), 24)));
+        assert_eq!(f("@sexta comprar ", false), Some(("⏰ 25/12 09:00 comprar ".into(), 22)));
+        assert_eq!((f("@amanhã ", false), f("a@15:30 ", false), f("@joao ", true), f("@ 15:30 ", true), f("@", true)), (None, None, None, None, None));
+        assert_eq!(f("@amanhã", true), Some(("⏰ 24/12 09:00".into(), 13)));
+
+        let mut t = u("☐ ligar ⏰ 23/12 14:30\n☑ feito ⏰ 23/12 14:00\nreunião ⏰ 24/12 09:00 na sala\n⏰ amanhã\n⏰");
+        let b = bells(&t, now());
+        assert_eq!((b.len(), string(&t[b[2].at..b[2].end])), (3, "⏰ 24/12 09:00".into()));
+        assert_eq!(ring(&mut t, now()), [("ligar".to_owned(), now() - 2)], "the ticked one goes quietly");
+        assert_eq!(ring(&mut t, now()), []);
+        assert_eq!((title(&t), bells(&t, now()).iter().filter(|b| b.rung).count()), ("ligar".into(), 2));
+
+        let s = |s: &str, at| { let (v, p) = set_bell(&u(s), at, now() + 60, now()); (string(&v), p) };
+        assert_eq!(s("pão\nfim", 1), ("pão ⏰ 23/12 15:32\nfim".into(), 17));
+        assert_eq!(s("pão ⏰ 24/12 09:00 já", 0), ("pão ⏰ 23/12 15:32 já".into(), 17), "in place of the one there");
+        assert_eq!(s("", 0), ("⏰ 23/12 15:32".into(), 13));
+    }
+    #[test]
+    fn sums_answer_at_the_equals_sign() {
+        let f = |s: &str| { let t = u(s); sum(&t, t.len()).map(|(v, p)| { assert_eq!(p, v.len()); string(&v)[s.len()..].to_owned() }) };
+        assert_eq!(f("3*12,5="), Some(" 37,5".into()));
+        assert_eq!(f("• aluguel 1.200 + 300 ="), Some(" 1.500".into()));
+        assert_eq!(f("em 2026 3+4="), Some(" 7".into()), "two numbers side by side aren't one");
+        for s in ["=", "a=", "x = ", "12=", "https://a.com/?q=", "a >="] { assert_eq!(f(s), None, "{s}"); }
+        assert_eq!(f("Compras\nx 99\n\nMercado\n☐ pão 5,50\n☑ leite R$ 10\nsem número\nTotal ="), Some(" 15,50".into()));
+        assert_eq!(f("a 1.000\nb -200 ⏰ 23/12 15:30\ntotal="), Some(" 800".into()));
+        assert_eq!(f("total="), None);
     }
     #[test]
     fn notes_snap_and_tidy() {

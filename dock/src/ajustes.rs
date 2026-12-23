@@ -634,7 +634,7 @@ impl Dock {
         m.insert("outputs".into(), Value::Array(self.outputs.iter().map(|o| json!({"id": o.id, "name": o.name})).collect()));
         m.insert("output".into(), json!(self.audio.as_ref().map(|a| a.default_id.clone())));
         m.insert("devices".into(), Value::Array(self.devices.iter().filter(|d| d.online).map(|d| json!({"name": d.name, "level": d.level})).collect()));
-        let net = match &self.net { net::Net::Wifi(_, ssid) => format!("Conectado a {ssid} (Wi-Fi)"), net::Net::Ethernet(n) => format!("Conectado por cabo ({n})"), net::Net::Off => "Sem conexão".into() };
+        let net = match &self.net { net::Net::Wifi(_, ssid) => format!("Conectado a {ssid} (Wi-Fi)"), net::Net::Ethernet(n) => format!("Conectado por cabo ({n})"), net::Net::Off => "Sem conexão".into(), n => n.tip() };
         m.insert("net".into(), json!(net));
         Value::Object(m)
     }

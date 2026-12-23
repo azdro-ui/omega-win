@@ -247,12 +247,18 @@ pub fn status_at(state: &str, label: &str, detail: &str, age: Duration) -> Optio
 }
 
 /// the most recently updated live session, the processes to wait on, and the longest wait before something changes
-fn scan() -> (Option<Status>, Vec<HANDLE>, Duration) {
+/// `read`: the files as last read, by their time (several sessions at work rewrite only their own)
+fn scan(read: &mut std::collections::HashMap<std::path::PathBuf, (SystemTime, String)>) -> (Option<Status>, Vec<HANDLE>, Duration) {
     let now = SystemTime::now();
     let (mut best, mut procs, mut wait): (Option<(SystemTime, Status)>, Vec<HANDLE>, Duration) = (None, vec![], Duration::from_secs(60));
     for e in std::fs::read_dir(dir()).into_iter().flatten().flatten() {
         let Ok(mut at) = e.metadata().and_then(|m| m.modified()) else { continue };
-        let Ok(t) = std::fs::read_to_string(e.path()) else { continue };
+        let p = e.path();
+        if read.get(&p).is_none_or(|r| r.0 != at) {
+            let Ok(t) = std::fs::read_to_string(&p) else { continue };
+            read.insert(p.clone(), (at, t));
+        }
+        let t = &read[&p].1;
         let p: Vec<&str> = t.splitn(4, '\t').collect();
         let (Some(&(mut state)), Some(&label)) = (p.first(), p.get(1)) else { continue };
         let (mut label, detail, who) = (label, p.get(2).copied().unwrap_or("").trim(), p.get(3).copied().unwrap_or("").trim());
@@ -272,6 +278,7 @@ fn scan() -> (Option<Status>, Vec<HANDLE>, Duration) {
         wait = wait.min(next + Duration::from_millis(50));
         if best.as_ref().is_none_or(|b| at > b.0) { best = Some((at, st)); }
     }
+    if read.len() > 64 { read.clear(); }
     (best.map(|b| b.1), procs, wait)
 }
 
@@ -287,8 +294,9 @@ pub fn watch() {
         let h = FindFirstChangeNotificationW(&HSTRING::from(dir().to_string_lossy().as_ref()), true, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
         let mut last: Option<Option<Status>> = None;
         let mut last_asks: Option<Vec<Ask>> = None;
+        let mut read = Default::default();
         loop {
-            let (now, procs, wait) = scan();
+            let (now, procs, wait) = scan(&mut read);
             if last.as_ref() != Some(&now) { say(Msg::Claude(now.clone())); last = Some(now); }
             let a = asks();
             if last_asks.as_ref() != Some(&a) { say(Msg::ClaudeAsks(a.clone())); last_asks = Some(a); }
@@ -297,7 +305,7 @@ pub fn watch() {
                     let mut hs = vec![*h];
                     hs.extend(procs.iter().take(63).copied());
                     if WaitForMultipleObjects(&hs, false, wait.as_millis() as u32) == WAIT_OBJECT_0 {
-                        std::thread::sleep(Duration::from_millis(40)); // the hook's write lands as one burst
+                        std::thread::sleep(Duration::from_millis(90)); // the hook's write lands as one burst
                         if FindNextChangeNotification(*h).is_err() { std::thread::sleep(Duration::from_secs(2)); }
                     }
                 }

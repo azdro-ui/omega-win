@@ -30,6 +30,7 @@ pub const TEXT3: Rgba = Rgba(235, 235, 245, 0.3);
 /// the Omega brand blue (brand/logo/GUIA.md)
 pub const BLUE: Rgba = Rgba(0x38, 0x84, 0xFC, 1.0);
 pub const AMBER: Rgba = Rgba(0xFF, 0x9F, 0x0A, 1.0);
+pub const GREEN: Rgba = Rgba(0x30, 0xD1, 0x58, 1.0);
 pub const RED: Rgba = Rgba(0xFF, 0x45, 0x3A, 1.0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]

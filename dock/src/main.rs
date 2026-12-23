@@ -36,6 +36,7 @@ mod spring;
 mod systray;
 mod taskband;
 mod tray;
+mod when;
 
 use dock::*;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -135,6 +136,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
         }
         WM_TIMER => d.on_timer(wp.0),
+        WM_SETTINGCHANGE => { d.set_calm(); return unsafe { DefWindowProcW(hwnd, msg, wp, lp) }; }
+        WM_HOTKEY => d.notes_hotkey(),
         WM_DISPLAYCHANGE | WM_DPICHANGED => d.set_scale(unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0),
         WM_DESTROY => {
             d.shutdown();

@@ -28,7 +28,7 @@ use windows::{
       WindowsAndMessaging::{
         DefWindowProcW, GetWindowThreadProcessId, PostMessageW,
         RegisterWindowMessageW, SendMessageW, SendNotifyMessageW,
-        SetTimer, SetWindowPos, HWND_BROADCAST, HWND_TOPMOST,
+        FindWindowW, SetTimer, SetWindowPos, HWND_BROADCAST, HWND_TOPMOST,
         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_ACTIVATEAPP,
         WM_COMMAND, WM_COPYDATA, WM_TIMER, WM_USER,
       },
@@ -114,6 +114,23 @@ struct TbButtonItem {
   icon_text: [u16; 260],
   num_seconds: u32,
   guid_item: windows_core::GUID,
+}
+
+static SPY: std::sync::atomic::AtomicIsize =
+  std::sync::atomic::AtomicIsize::new(0);
+/// The real taskbar rose: the spy goes back above it.
+pub(crate) fn on_top() {
+  let h = SPY.load(std::sync::atomic::Ordering::Relaxed);
+  if h != 0 {
+    let _ = unsafe {
+      windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+        HWND(h as _),
+        WM_TIMER,
+        WPARAM(1),
+        LPARAM(0),
+      )
+    };
+  }
 }
 
 /// Events emitted by the spy window.
@@ -269,11 +286,11 @@ impl TraySpy {
   ///
   /// Returns a thread handle for the spy window.
   fn spawn() -> super::Result<std::thread::JoinHandle<()>> {
-    let handle = std::thread::spawn(move || {
+    let handle = std::thread::Builder::new().name("tray-spy".into()).spawn(move || {
       if let Err(err) = Self::run() {
         trace!("SpyWindow error: {:?}", err);
       }
-    });
+    }).expect("tray spy thread");
 
     Ok(handle)
   }
@@ -288,7 +305,10 @@ impl TraySpy {
 
     // TODO: Check whether this can be done in a better way. Check out
     // SimpleClassicTheme.Taskbar project for potential implementation.
-    unsafe { SetTimer(HWND(window as _), 1, 100, None) };
+    // Omega: it was 10 times a second, every time a window move. Now the first look costs nothing when it's already on
+    // top, and the real taskbar rising calls on_top() at once.
+    SPY.store(window, std::sync::atomic::Ordering::Relaxed);
+    unsafe { SetTimer(HWND(window as _), 1, 500, None) };
 
     let event_tx =
       TRAY_EVENT_TX.get().expect("Tray event sender not set.");
@@ -321,7 +341,10 @@ impl TraySpy {
     match msg {
       WM_TIMER => {
         // Regain tray priority.
-        let _ = Self::bring_to_top(hwnd);
+        let first = unsafe { FindWindowW(w!("Shell_TrayWnd"), None) };
+        if first.ok() != Some(hwnd) {
+          let _ = Self::bring_to_top(hwnd);
+        }
         LRESULT(0)
       }
       WM_COPYDATA => Self::handle_copy_data(hwnd, msg, wparam, lparam),

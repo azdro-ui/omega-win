@@ -55,6 +55,14 @@ anéis de bateria, brilhos neon discretos, cantos contínuos, tipografia limpa �
   redimensiona por qualquer borda; dois cliques no topo recolhem. Apagar deixa "Desfazer" por 6 s e guarda a nota 30 dias
   (`trash` no `~/.omega/notes.json`, até 30). Botão direito no ícone: lista, arrumar, recuperar; botão do meio: nota nova. A busca do
   Iniciar também acha notas. Probe: 13 = o botão, 99 = o menu; o estado lista cada nota com seus botões.
+  Desde 23/12: lembretes (`@15:30`, `@25/12 9h`; `when.rs`), contas (`12*3=`, `total=` soma as linhas acima), Win+Alt+N de
+  qualquer lugar, brilho ao concluir a lista e gravação em duas etapas, com cópia diária em `notes.bak.json`.
+- **Painel do relógio** (23/12; `clock_ui.rs`): hora, calendário com um ponto nos dias que têm lembrete nas notas, novo lembrete
+  no dia clicado e timer, que conta no próprio relógio e sobrevive a um reinício (`~/.omega/timer.txt`). Botão direito:
+  notificações do Windows. Números que rolam: `digits.rs`. Probe: 200 = o painel, 201 = mês seguinte, 240 + N = o dia N.
+- **Sem internet** (23/12; `net.rs`): ícone âmbar quando há rede mas o Windows não alcança a internet
+  (`GetNetworkConnectivityHint`; antes bastava haver roteador). Probe 202 simula até a próxima leitura (15 s).
+- **Consumo** (23/12): lista de apps, downloads, bandeja, mídia e Claude reagem a eventos do Windows em vez de consultar em laço.
 - **Prateleira** no dock (22/12): arquivos e pastas soltos nela esperam ali, mesmo depois de reiniciar. Clique abre o painel:
   arrastar o topo leva todos, arrastar um leva só ele; compactar em .zip, converter imagens em JPG ou PNG, reduzir para 1920 px,
   copiar, enviar (janela de compartilhar do Windows) e limpar. Guarda só os caminhos (`~/.omega/shelf.json`): o original nunca é
@@ -398,7 +406,8 @@ Em cada etapa o Omeguinha faz uma cena:
 
 No fim, ele comemora. As partes de administrador (visual, GPU e Modo Console) rodam juntas numa cópia elevada: **um UAC só**.
 Tudo fica em `%USERPROFILE%\.omega\app`, junto com os backups que o visual tira antes de mudar algo. O Omega aparece em
-**Configurações → Aplicativos instalados**, com o desinstalador. Os hooks são mesclados em `~/.claude/settings.json`
+**Configurações → Aplicativos instalados**, com o desinstalador (instalação manual: `omega-setup.exe --register <repo>`, que o
+`dock\install.ps1` chama; `--uninstall --quiet` remove sem janela). Os hooks são mesclados em `~/.claude/settings.json`
 (backup em `settings.json.omega-bak`).
 
 **Desinstalar:** por Aplicativos instalados, ou em **painel → Sobre e restaurar → Desinstalar…**. As duas abrem

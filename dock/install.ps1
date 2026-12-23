@@ -31,4 +31,7 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName $dockTask -Action (New-ScheduledTaskAction -Execute $exe) -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
 Start-ScheduledTask -TaskName $dockTask
+# listed in Windows' installed apps, to be uninstalled from there (setup\build.ps1 builds it)
+$setup = Join-Path $PSScriptRoot '..\setup\bin\omega-setup.exe'
+if (Test-Path $setup) { & $setup --register (Split-Path $PSScriptRoot) | Out-Null }
 Write-Host "Native dock running and set to start with Windows. Back to Zebar: .\dock\install.ps1 -Uninstall"
