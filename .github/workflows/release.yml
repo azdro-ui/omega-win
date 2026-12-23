@@ -49,8 +49,13 @@ jobs:
           )
           foreach ($p in $parts) {
             Push-Location $p.dir
-            cargo test --release
-            if ($LASTEXITCODE) { throw "tests failed: $($p.dir)" }
+            cargo test --release 2>&1 | Tee-Object -Variable out
+            if ($LASTEXITCODE) {
+              # the reason on the run's page, readable without signing in
+              $why = ($out | Out-String -Stream | Select-String '^error|panicked|FAILED|left:|right:' -Context 0,1 | Select-Object -First 20 | Out-String).Trim()
+              Write-Host "::error::$($p.dir): $($why -replace '%', '%25' -replace "`r?`n", '%0A')"
+              throw "tests failed: $($p.dir)"
+            }
             cargo build --release
             if ($LASTEXITCODE) { throw "build failed: $($p.dir)" }
             Pop-Location

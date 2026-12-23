@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(opens(r"C:\Users"), Some((r"C:\Users".into(), String::new())));
         for c in ["ipconfig /all", "dir", "echo oi", "nada-disso", ""] { assert_eq!(opens(c), None, "{c}"); }
         assert_eq!([tidy("10%\r50%\r100%"), tidy("a\tb"), tidy("\x1b[32mok\x1b[0m  ")], ["100%", "a       b", "ok"]);
-        assert_eq!(text(&[b'n', 0xC6, b'o']), "não"); // code page 850
+        assert_eq!(text(&[b'a', 0x87, b'o']), "aço"); // the same in code pages 850 (Brazil) and 437 (English, GitHub's)
     }
 
     /// Lists this PC's disks for real: how long it takes, how big it is, how fast a search is. Writes to OMEGA_LIST
